@@ -331,7 +331,7 @@ class MainActivity : ComponentActivity() {
             REQUEST_HEART_RATE -> {
                 pendingAction = null
                 if (checkSelfPermission(Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED) {
-                    startTrackingService(StepTrackingService.ACTION_ENABLE_HEART_RATE)
+                    enableHeartRateForActiveWorkout()
                 } else {
                     Toast.makeText(this, "Nabız sensörü izni verilmedi.", Toast.LENGTH_LONG).show()
                 }
@@ -341,11 +341,24 @@ class MainActivity : ComponentActivity() {
 
     private fun requestHeartRatePermission() {
         if (checkSelfPermission(Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED) {
-            startTrackingService(StepTrackingService.ACTION_ENABLE_HEART_RATE)
+            enableHeartRateForActiveWorkout()
             return
         }
         pendingAction = StepTrackingService.ACTION_ENABLE_HEART_RATE
         requestPermissions(arrayOf(Manifest.permission.BODY_SENSORS), REQUEST_HEART_RATE)
+    }
+
+    private fun enableHeartRateForActiveWorkout() {
+        val active = store.getActiveWorkout()
+        if (active != null && !active.isPaused) {
+            startTrackingService(StepTrackingService.ACTION_ENABLE_HEART_RATE)
+        } else {
+            Toast.makeText(
+                this,
+                "Nabız izni hazır. Sensör, aktif ve devam eden yürüyüş sırasında kullanılır.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun hasActivityRecognitionPermission(): Boolean =
