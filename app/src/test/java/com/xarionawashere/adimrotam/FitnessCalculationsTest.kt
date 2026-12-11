@@ -1,5 +1,6 @@
 package com.xarionawashere.adimrotam
 
+import com.xarionawashere.adimrotam.domain.calculation.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,6 +31,24 @@ class FitnessCalculationsTest {
         } finally {
             Locale.setDefault(originalLocale)
         }
+    }
+
+
+    @Test
+    fun dailyGoalProgressIsClampedAndHandlesInvalidGoals() {
+        assertEquals(0f, calculateStepProgress(0, 8_000), 0.0f)
+        assertEquals(0.5f, calculateStepProgress(4_000, 8_000), 0.0001f)
+        assertEquals(1f, calculateStepProgress(10_000, 8_000), 0.0f)
+        assertEquals(0f, calculateStepProgress(1_000, 0), 0.0f)
+        assertEquals(0f, calculateStepProgress(-10, 8_000), 0.0f)
+    }
+
+    @Test
+    fun remainingStepsNeverGoesBelowZero() {
+        assertEquals(8_000, remainingSteps(0, 8_000))
+        assertEquals(3_000, remainingSteps(5_000, 8_000))
+        assertEquals(0, remainingSteps(9_000, 8_000))
+        assertEquals(8_000, remainingSteps(-1, 8_000))
     }
 
     @Test

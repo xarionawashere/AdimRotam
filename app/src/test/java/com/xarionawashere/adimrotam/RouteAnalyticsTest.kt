@@ -1,5 +1,8 @@
 package com.xarionawashere.adimrotam
 
+import com.xarionawashere.adimrotam.domain.model.*
+import com.xarionawashere.adimrotam.domain.calculation.*
+import com.xarionawashere.adimrotam.domain.route.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -87,6 +90,28 @@ class RouteAnalyticsTest {
         assertEquals(points.first().latitude, reversed.last().latitude, 0.000001)
         assertEquals(0.0, reversed.first().distanceFromPreviousMeters, 0.0)
         assertTrue(reversed[1].distanceFromPreviousMeters > 100.0)
+    }
+
+
+    @Test
+    fun reversingEmptyAndSinglePointRoutesIsSafe() {
+        assertTrue(reverseTrackPoints(emptyList()).isEmpty())
+        val only = point(1_000L, 41.0, 29.0, 0.0)
+        assertEquals(listOf(only), reverseTrackPoints(listOf(only)))
+    }
+
+    @Test
+    fun invalidMaximumHeartRateProducesNoZones() {
+        assertTrue(heartRateZones(listOf(HeartRateSample(0L, 140)), 0).isEmpty())
+        assertTrue(heartRateZones(listOf(HeartRateSample(0L, 140)), 300).isEmpty())
+    }
+
+    @Test
+    fun paceFormattingRejectsNonFiniteAndNonPositiveValues() {
+        assertEquals("—", formatPace(Double.NaN))
+        assertEquals("—", formatPace(Double.POSITIVE_INFINITY))
+        assertEquals("—", formatPace(0.0))
+        assertEquals("—", formatPace(-1.0))
     }
 
     @Test

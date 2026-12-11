@@ -1,5 +1,6 @@
 package com.xarionawashere.adimrotam
 
+import com.xarionawashere.adimrotam.domain.model.*
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap

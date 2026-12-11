@@ -1,5 +1,9 @@
-package com.xarionawashere.adimrotam
+package com.xarionawashere.adimrotam.ui.history
 
+import com.xarionawashere.adimrotam.data.repository.FitnessRepository
+import com.xarionawashere.adimrotam.ui.theme.*
+import com.xarionawashere.adimrotam.domain.model.*
+import com.xarionawashere.adimrotam.domain.calculation.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
