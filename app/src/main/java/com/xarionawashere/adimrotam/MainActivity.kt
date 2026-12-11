@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -70,6 +72,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
 
     private lateinit var store: LocalFitnessStore
+    private val ioExecutor = Executors.newSingleThreadExecutor()
     private var pendingAction: String? = null
     private var notificationPermissionPrompted = false
 
@@ -81,67 +84,72 @@ class MainActivity : ComponentActivity() {
         var pendingGpxExportPoints = emptyList<WorkoutTrackPoint>()
         val gpxImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
-                runCatching {
-                    val points = contentResolver.openInputStream(uri)?.use { GpxFileCodec.read(it) }
-                        ?: error("GPX dosyası okunamadı.")
-                    val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
-                        ?.take(80)?.ifBlank { "İçe aktarılan rota" } ?: "İçe aktarılan rota"
-                    store.saveFavoriteRoute(name, null, points)
-                }.onSuccess {
-                    Toast.makeText(this, "GPX rotası favorilere eklendi.", Toast.LENGTH_LONG).show()
-                }.onFailure {
-                    Toast.makeText(this, it.message ?: "GPX dosyası içe aktarılamadı.", Toast.LENGTH_LONG).show()
-                }
+                performIoTask(
+                    task = {
+                        val points = contentResolver.openInputStream(uri)?.use { GpxFileCodec.read(it) }
+                            ?: error("GPX dosyası okunamadı.")
+                        val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
+                            ?.take(80)?.ifBlank { "İçe aktarılan rota" } ?: "İçe aktarılan rota"
+                        store.saveFavoriteRoute(name, null, points)
+                        Unit
+                    },
+                    onSuccess = { Toast.makeText(this, "GPX rotası favorilere eklendi.", Toast.LENGTH_LONG).show() },
+                    onFailure = { Toast.makeText(this, it.message ?: "GPX dosyası içe aktarılamadı.", Toast.LENGTH_LONG).show() }
+                )
             }
         }
         val gpxExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/gpx+xml")) { uri ->
             if (uri != null) {
-                runCatching {
-                    contentResolver.openOutputStream(uri)?.use { GpxFileCodec.write(it, pendingGpxExportName, pendingGpxExportPoints) }
-                        ?: error("GPX dosyası oluşturulamadı.")
-                }.onSuccess {
-                    Toast.makeText(this, "GPX dosyası kaydedildi.", Toast.LENGTH_LONG).show()
-                }.onFailure {
-                    Toast.makeText(this, it.message ?: "GPX dosyası dışa aktarılamadı.", Toast.LENGTH_LONG).show()
-                }
+                val exportName = pendingGpxExportName
+                val exportPoints = pendingGpxExportPoints.toList()
+                performIoTask(
+                    task = {
+                        contentResolver.openOutputStream(uri)?.use { GpxFileCodec.write(it, exportName, exportPoints) }
+                            ?: error("GPX dosyası oluşturulamadı.")
+                    },
+                    onSuccess = { Toast.makeText(this, "GPX dosyası kaydedildi.", Toast.LENGTH_LONG).show() },
+                    onFailure = { Toast.makeText(this, it.message ?: "GPX dosyası dışa aktarılamadı.", Toast.LENGTH_LONG).show() }
+                )
             }
         }
         val mapImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
-                runCatching { OfflineMapRepository.importPackage(this, uri) }
-                    .onSuccess {
-                        Toast.makeText(this, "Çevrimdışı harita paketi eklendi.", Toast.LENGTH_LONG).show()
-                    }
-                    .onFailure {
-                        Toast.makeText(this, it.message ?: "Harita paketi içe aktarılamadı.", Toast.LENGTH_LONG).show()
-                    }
+                performIoTask(
+                    task = {
+                        OfflineMapRepository.importPackage(applicationContext, uri)
+                        Unit
+                    },
+                    onSuccess = { Toast.makeText(this, "Çevrimdışı harita paketi eklendi.", Toast.LENGTH_LONG).show() },
+                    onFailure = { Toast.makeText(this, it.message ?: "Harita paketi içe aktarılamadı.", Toast.LENGTH_LONG).show() }
+                )
             }
         }
         val backupExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri != null) {
-                runCatching {
-                    contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
-                        it.write(store.exportBackupJson())
-                    } ?: error("Yedek dosyası oluşturulamadı.")
-                }.onSuccess {
-                    Toast.makeText(this, "Yerel yedek dosyası kaydedildi.", Toast.LENGTH_LONG).show()
-                }.onFailure {
-                    Toast.makeText(this, it.message ?: "Yedek dışa aktarılamadı.", Toast.LENGTH_LONG).show()
-                }
+                performIoTask(
+                    task = {
+                        val json = store.exportBackupJson()
+                        contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                            it.write(json)
+                        } ?: error("Yedek dosyası oluşturulamadı.")
+                    },
+                    onSuccess = { Toast.makeText(this, "Yerel yedek dosyası kaydedildi.", Toast.LENGTH_LONG).show() },
+                    onFailure = { Toast.makeText(this, it.message ?: "Yedek dışa aktarılamadı.", Toast.LENGTH_LONG).show() }
+                )
             }
         }
         val backupImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
-                runCatching {
-                    val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                        ?: error("Yedek dosyası okunamadı.")
-                    store.restoreBackupJson(json)
-                }.onSuccess {
-                    StepWidgetProvider.refreshAll(this)
-                    Toast.makeText(this, "Yedek geri yüklendi. Mevcut yerel verilerin yerine geçti.", Toast.LENGTH_LONG).show()
-                }.onFailure {
-                    Toast.makeText(this, it.message ?: "Yedek geri yüklenemedi.", Toast.LENGTH_LONG).show()
-                }
+                performIoTask(
+                    task = {
+                        val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: error("Yedek dosyası okunamadı.")
+                        store.restoreBackupJson(json)
+                        StepWidgetProvider.refreshAll(applicationContext)
+                    },
+                    onSuccess = { Toast.makeText(this, "Yedek geri yüklendi. Mevcut yerel verilerin yerine geçti.", Toast.LENGTH_LONG).show() },
+                    onFailure = { Toast.makeText(this, it.message ?: "Yedek geri yüklenemedi.", Toast.LENGTH_LONG).show() }
+                )
             }
         }
 
@@ -188,6 +196,29 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    private fun performIoTask(
+        task: () -> Unit,
+        onSuccess: () -> Unit,
+        onFailure: (Throwable) -> Unit
+    ) {
+        try {
+            ioExecutor.execute {
+                val result = runCatching { task() }
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    result.fold(onSuccess, onFailure)
+                }
+            }
+        } catch (error: RejectedExecutionException) {
+            if (!isDestroyed) onFailure(error)
+        }
+    }
+
+    override fun onDestroy() {
+        ioExecutor.shutdown()
+        super.onDestroy()
     }
 
     private fun enableStepTracking() {
