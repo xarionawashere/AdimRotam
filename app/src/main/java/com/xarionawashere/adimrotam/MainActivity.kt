@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -466,6 +467,7 @@ private fun AdimRotamApp(
     onEnableHeartRate: () -> Unit,
     onShareWorkout: (WorkoutSummary) -> Unit
 ) {
+    val appContext = LocalContext.current
     var darkTheme by rememberSaveable { mutableStateOf(true) }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var steps by remember { mutableStateOf(0) }
@@ -601,6 +603,7 @@ private fun AdimRotamApp(
                         onGoalChange = { newGoal ->
                             store.setDailyGoal(newGoal)
                             goal = store.getDailyGoal()
+                            StepWidgetProvider.refreshAll(appContext)
                         },
                         onTrackingToggle = {
                             if (trackingEnabled) onDisableTracking() else onEnableTracking()
