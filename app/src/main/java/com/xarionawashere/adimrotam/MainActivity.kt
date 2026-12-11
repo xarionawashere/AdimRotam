@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
         }
         val mapImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
-                runCatching { OfflineMapRepository.import(this, uri) }
+                runCatching { OfflineMapRepository.importPackage(this, uri) }
                     .onSuccess {
                         Toast.makeText(this, "Çevrimdışı harita paketi eklendi.", Toast.LENGTH_LONG).show()
                     }
