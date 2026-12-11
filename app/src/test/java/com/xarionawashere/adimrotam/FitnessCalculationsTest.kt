@@ -3,8 +3,6 @@ package com.xarionawashere.adimrotam
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 
@@ -89,5 +87,11 @@ class StepCounterUpdateTest {
         assertEquals(0L, update.rawCount)
         assertEquals(0, update.delta)
         assertTrue(update.resetBaseline)
+    }
+
+    @Test
+    fun dayLabelFallsBackSafelyForInvalidDate() {
+        assertEquals("—", formatDayLabel("not-a-date"))
+        assertTrue(formatDayLabel("2026-12-11").isNotBlank())
     }
 }
