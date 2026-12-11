@@ -43,6 +43,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     private var usingStepCounter = false
     private var usingStepDetector = false
     private var activeWorkoutId = 0L
+    private var heartRateSensor: Sensor? = null
     private var lastAcceptedLocation: Location? = null
     private var textToSpeech: TextToSpeech? = null
     @Volatile private var textToSpeechReady = false
@@ -108,11 +109,18 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         when (action) {
             ACTION_ENABLE_TRACKING -> {
                 ensureStepSensorsRegistered()
-                ensureHeartRateRegistered()
                 val active = store.getActiveWorkout()
-                if (active != null && !active.isPaused) startLocationUpdatesIfPermitted()
+                if (active != null && !active.isPaused) {
+                    ensureHeartRateRegistered()
+                    startLocationUpdatesIfPermitted()
+                } else {
+                    unregisterHeartRateSensor()
+                }
             }
-            ACTION_ENABLE_HEART_RATE -> ensureHeartRateRegistered()
+            ACTION_ENABLE_HEART_RATE -> {
+                val active = store.getActiveWorkout()
+                if (active != null && !active.isPaused) ensureHeartRateRegistered()
+            }
             ACTION_RESTORE_SERVICE -> restoreServiceState()
             ACTION_DISABLE_TRACKING -> disableStepTracking()
             ACTION_START_WORKOUT -> startOrResumeWorkout()
@@ -251,11 +259,22 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     }
 
     private fun ensureHeartRateRegistered() {
-        if (checkSelfPermission(Manifest.permission.BODY_SENSORS) != PackageManager.PERMISSION_GRANTED) return
-        val heartRateSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE) ?: return
-        runCatching {
-            sensorManager.registerListener(this, heartRateSensor, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
+        if (checkSelfPermission(Manifest.permission.BODY_SENSORS) != PackageManager.PERMISSION_GRANTED) {
+            unregisterHeartRateSensor()
+            return
         }
+        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE) ?: return
+        if (heartRateSensor == sensor) return
+        unregisterHeartRateSensor()
+        val registered = runCatching {
+            sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
+        }.getOrDefault(false)
+        if (registered) heartRateSensor = sensor
+    }
+
+    private fun unregisterHeartRateSensor() {
+        heartRateSensor?.let { sensorManager.unregisterListener(this, it) }
+        heartRateSensor = null
     }
 
     private fun maybeAnnounceDistance() {
@@ -308,6 +327,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     private fun unregisterStepSensors() {
         // This listener also receives optional heart-rate samples, so always unregister it.
         sensorManager.unregisterListener(this)
+        heartRateSensor = null
         usingStepCounter = false
         usingStepDetector = false
     }
@@ -316,10 +336,12 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         val active = store.getActiveWorkout()
         activeWorkoutId = active?.id ?: 0L
         if (store.isTrackingEnabled()) ensureStepSensorsRegistered()
-        ensureHeartRateRegistered()
         if (active != null && !active.isPaused) {
+            ensureHeartRateRegistered()
             lastAcceptedLocation = null
             startLocationUpdatesIfPermitted()
+        } else {
+            unregisterHeartRateSensor()
         }
     }
 
@@ -333,6 +355,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             active.id
         }
         lastAcceptedLocation = null
+        ensureHeartRateRegistered()
         updateForegroundNotification(isWorkout = true)
         startLocationUpdatesIfPermitted()
     }
@@ -341,6 +364,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         if (activeWorkoutId <= 0L) return
         store.pauseWorkout(activeWorkoutId)
         stopLocationUpdates()
+        unregisterHeartRateSensor()
         lastAcceptedLocation = null
         updateForegroundNotification(isWorkout = true)
     }
@@ -350,6 +374,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         if (activeWorkoutId <= 0L) return
         store.resumeWorkout(activeWorkoutId)
         lastAcceptedLocation = null
+        ensureHeartRateRegistered()
         updateForegroundNotification(isWorkout = true)
         startLocationUpdatesIfPermitted()
     }
@@ -357,6 +382,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     private fun finishWorkout() {
         if (activeWorkoutId > 0L) store.finishWorkout(activeWorkoutId)
         activeWorkoutId = 0L
+        unregisterHeartRateSensor()
         lastAcceptedLocation = null
         stopLocationUpdates()
 
