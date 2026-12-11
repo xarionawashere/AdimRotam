@@ -43,7 +43,7 @@
 
         <receiver
             android:name=".StepWidgetProvider"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.xarionawashere.adimrotam.REFRESH_STEP_WIDGET" />
