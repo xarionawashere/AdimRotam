@@ -113,7 +113,7 @@ internal class LocalFitnessStore(context: Context) :
             if (rowExists) {
                 db.execSQL(
                     "UPDATE daily_steps SET steps = steps + ?, updated_at = ? WHERE day_key = ?",
-                    arrayOf(delta, now, dayKey)
+                    arrayOf<Any>(delta, now, dayKey)
                 )
             } else {
                 val values = ContentValues().apply {
@@ -232,7 +232,7 @@ internal class LocalFitnessStore(context: Context) :
         if (delta <= 0) return
         writableDatabase.execSQL(
             "UPDATE workouts SET steps = steps + ? WHERE id = ? AND status = ? AND is_paused = 0",
-            arrayOf(delta, workoutId, WorkoutSummary.STATUS_IN_PROGRESS)
+            arrayOf<Any>(delta, workoutId, WorkoutSummary.STATUS_IN_PROGRESS)
         )
     }
 
@@ -257,7 +257,7 @@ internal class LocalFitnessStore(context: Context) :
             writableDatabase.insertOrThrow("track_points", null, pointValues)
             writableDatabase.execSQL(
                 "UPDATE workouts SET distance_meters = distance_meters + ? WHERE id = ? AND status = ?",
-                arrayOf(
+                arrayOf<Any>(
                     point.distanceFromPreviousMeters.coerceAtLeast(0.0),
                     workoutId,
                     WorkoutSummary.STATUS_IN_PROGRESS
