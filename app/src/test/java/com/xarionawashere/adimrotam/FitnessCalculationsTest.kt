@@ -3,6 +3,8 @@ package com.xarionawashere.adimrotam
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 
@@ -45,5 +47,47 @@ class FitnessCalculationsTest {
         assertFalse(isPlausibleWalkingGpsDelta(500.0, 2_000L))
         assertFalse(isPlausibleWalkingGpsDelta(5.0, 0L))
         assertTrue(isPlausibleWalkingGpsDelta(8.0, 2_000L))
+    }
+}
+
+
+class StepCounterUpdateTest {
+
+    @Test
+    fun firstSampleEstablishesBaselineWithoutInventingSteps() {
+        val update = calculateStepCounterUpdate(1_234L, null, null, "2026-12-11")
+        assertEquals(1_234L, update.rawCount)
+        assertEquals(0, update.delta)
+        assertTrue(update.resetBaseline)
+    }
+
+    @Test
+    fun sameDaySampleAddsOnlyTheNewDifference() {
+        val update = calculateStepCounterUpdate(6_120L, 6_000L, "2026-12-11", "2026-12-11")
+        assertEquals(6_120L, update.rawCount)
+        assertEquals(120, update.delta)
+        assertFalse(update.resetBaseline)
+    }
+
+    @Test
+    fun dayChangeDoesNotAttributeStepsToTheWrongDay() {
+        val update = calculateStepCounterUpdate(20_050L, 20_000L, "2026-12-10", "2026-12-11")
+        assertEquals(0, update.delta)
+        assertTrue(update.resetBaseline)
+    }
+
+    @Test
+    fun sensorCounterResetDoesNotCreateANegativeDelta() {
+        val update = calculateStepCounterUpdate(12L, 30_000L, "2026-12-11", "2026-12-11")
+        assertEquals(0, update.delta)
+        assertTrue(update.resetBaseline)
+    }
+
+    @Test
+    fun negativeRawValuesAreNormalized() {
+        val update = calculateStepCounterUpdate(-5L, 10L, "2026-12-11", "2026-12-11")
+        assertEquals(0L, update.rawCount)
+        assertEquals(0, update.delta)
+        assertTrue(update.resetBaseline)
     }
 }
