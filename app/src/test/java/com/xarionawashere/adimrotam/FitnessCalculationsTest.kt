@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class FitnessCalculationsTest {
 
@@ -18,11 +19,17 @@ class FitnessCalculationsTest {
 
     @Test
     fun distanceFormatsMetersAndKilometers() {
-        assertEquals("0 m", formatDistance(0.0))
-        assertEquals("999 m", formatDistance(999.0))
-        assertEquals("1.50 km", formatDistance(1_500.0))
-        assertEquals("0 m", formatDistance(Double.NaN))
-        assertEquals("0 m", formatDistance(Double.NEGATIVE_INFINITY))
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.US)
+            assertEquals("0 m", formatDistance(0.0))
+            assertEquals("999 m", formatDistance(999.0))
+            assertEquals("1.50 km", formatDistance(1_500.0))
+            assertEquals("0 m", formatDistance(Double.NaN))
+            assertEquals("0 m", formatDistance(Double.NEGATIVE_INFINITY))
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
     }
 
     @Test
