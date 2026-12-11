@@ -39,3 +39,35 @@ internal fun isPlausibleWalkingGpsDelta(distanceMeters: Double, elapsedMillis: L
     val allowedMeters = maxOf(35.0, elapsedSeconds * 8.0 + 10.0)
     return distanceMeters <= allowedMeters
 }
+
+
+/** Result of reconciling Android's cumulative step-counter value with the last stored sample. */
+internal data class StepCounterUpdate(
+    val rawCount: Long,
+    val delta: Int,
+    val resetBaseline: Boolean
+)
+
+/**
+ * Produces only newly observed steps for the current local day. The first sample, a local-day
+ * boundary, and a sensor counter reset establish a new baseline instead of inventing a delta.
+ */
+internal fun calculateStepCounterUpdate(
+    rawCount: Long,
+    previousRawCount: Long?,
+    previousDayKey: String?,
+    currentDayKey: String
+): StepCounterUpdate {
+    val raw = rawCount.coerceAtLeast(0L)
+    val previous = previousRawCount
+    if (previous == null || previousDayKey != currentDayKey || raw < previous) {
+        return StepCounterUpdate(rawCount = raw, delta = 0, resetBaseline = true)
+    }
+
+    val difference = raw - previous
+    return StepCounterUpdate(
+        rawCount = raw,
+        delta = difference.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+        resetBaseline = false
+    )
+}
