@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -502,6 +503,7 @@ private fun TodayScreen(
     onFinishWalk: () -> Unit,
     onOpenHistory: () -> Unit
 ) {
+    val locale = LocalConfiguration.current.locales[0]
     Column {
         Text(
             text = SimpleDateFormat("EEEE, d MMMM", Locale.forLanguageTag("tr-TR"))
@@ -533,7 +535,7 @@ private fun TodayScreen(
         ) {
             StatCard(
                 title = "BUGÜNÜN ADIMI",
-                value = "%,d".format(Locale.getDefault(), steps),
+                value = "%,d".format(locale, steps),
                 caption = "Yerel sensör kaydı",
                 modifier = Modifier.weight(1f)
             )
@@ -595,6 +597,7 @@ private fun DailyGoalCard(
     trackingEnabled: Boolean,
     onTrackingClick: () -> Unit
 ) {
+    val locale = LocalConfiguration.current.locales[0]
     val progress = calculateStepProgress(steps, goal)
     Box(
         modifier = Modifier
@@ -626,7 +629,7 @@ private fun DailyGoalCard(
                         .padding(horizontal = 11.dp, vertical = 7.dp)
                 ) {
                     Text(
-                        text = "HEDEF  %,d".format(Locale.getDefault(), goal),
+                        text = "HEDEF  %,d".format(locale, goal),
                         color = Turquoise,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
@@ -636,7 +639,7 @@ private fun DailyGoalCard(
             Spacer(Modifier.height(20.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = "%,d".format(Locale.getDefault(), steps),
+                    text = "%,d".format(locale, steps),
                     color = Color.White,
                     fontSize = 54.sp,
                     lineHeight = 60.sp,
@@ -673,7 +676,7 @@ private fun DailyGoalCard(
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "%,d adım kaldı".format(Locale.getDefault(), remainingSteps(steps, goal)),
+                    text = "%,d adım kaldı".format(locale, remainingSteps(steps, goal)),
                     color = Color(0xFFE1EDF8),
                     fontSize = 12.sp
                 )
@@ -739,6 +742,7 @@ private fun WorkoutCard(
     onResume: () -> Unit,
     onFinish: () -> Unit
 ) {
+    val locale = LocalConfiguration.current.locales[0]
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -811,7 +815,7 @@ private fun WorkoutCard(
                     )
                     WorkoutMetric(
                         label = "ADIM",
-                        value = "%,d".format(Locale.getDefault(), workout.steps),
+                        value = "%,d".format(locale, workout.steps),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -878,6 +882,7 @@ private fun WorkoutMetric(label: String, value: String, modifier: Modifier = Mod
 
 @Composable
 private fun WeeklyActivityCard(days: List<DailySteps>, goal: Int) {
+    val locale = LocalConfiguration.current.locales[0]
     val maxValue = maxOf(goal, days.maxOfOrNull { it.steps } ?: 0, 1)
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -899,7 +904,7 @@ private fun WeeklyActivityCard(days: List<DailySteps>, goal: Int) {
                         fontSize = 15.sp
                     )
                     Text(
-                        "Hedef çizgisi: %,d adım".format(Locale.getDefault(), goal),
+                        "Hedef çizgisi: %,d adım".format(locale, goal),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
@@ -925,7 +930,7 @@ private fun WeeklyActivityCard(days: List<DailySteps>, goal: Int) {
                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                     Text(
-                        text = if (day.steps >= 1_000) "%.1fk".format(Locale.getDefault(), day.steps / 1_000.0)
+                        text = if (day.steps >= 1_000) "%.1fk".format(locale, day.steps / 1_000.0)
                         else day.steps.toString(),
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 11.sp,
@@ -997,6 +1002,7 @@ private fun SettingsScreen(
     onGoalChange: (Int) -> Unit,
     onTrackingToggle: () -> Unit
 ) {
+    val locale = LocalConfiguration.current.locales[0]
     Column {
         Text(
             "Ayarlar",
@@ -1028,7 +1034,7 @@ private fun SettingsScreen(
                 }
                 Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        "%,d".format(Locale.getDefault(), goal),
+                        "%,d".format(locale, goal),
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 27.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -1123,6 +1129,7 @@ private fun SettingsCard(
 
 @Composable
 private fun CompactWorkoutCard(workout: WorkoutSummary) {
+    val locale = LocalConfiguration.current.locales[0]
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -1166,7 +1173,7 @@ private fun CompactWorkoutCard(workout: WorkoutSummary) {
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HistoryMetric("Süre", formatDuration(workout.durationSeconds), Modifier.weight(1f))
-                HistoryMetric("Adım", "%,d".format(Locale.getDefault(), workout.steps), Modifier.weight(1f))
+                HistoryMetric("Adım", "%,d".format(locale, workout.steps), Modifier.weight(1f))
                 HistoryMetric("Kalori", "~" + workout.calories, Modifier.weight(1f))
             }
             if (workout.distanceMeters <= 0.0) {
