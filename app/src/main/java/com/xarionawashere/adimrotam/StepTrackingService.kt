@@ -19,8 +19,10 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
-import android.os.Looper
+import android.os.Process
 import androidx.core.app.NotificationCompat
 
 /**
@@ -32,6 +34,8 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     private lateinit var store: LocalFitnessStore
     private lateinit var sensorManager: SensorManager
     private lateinit var locationManager: LocationManager
+    private lateinit var sensorThread: HandlerThread
+    private lateinit var sensorHandler: Handler
 
     private var usingStepCounter = false
     private var usingStepDetector = false
@@ -43,6 +47,11 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         store = LocalFitnessStore(applicationContext)
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        sensorThread = HandlerThread(
+            "AdimRotam-SensorStorage",
+            Process.THREAD_PRIORITY_BACKGROUND
+        ).apply { start() }
+        sensorHandler = Handler(sensorThread.looper)
         createNotificationChannel()
         activeWorkoutId = store.getActiveWorkout()?.id ?: 0L
     }
@@ -181,6 +190,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     override fun onDestroy() {
         unregisterStepSensors()
         stopLocationUpdates()
+        sensorThread.quitSafely()
         super.onDestroy()
     }
 
@@ -207,7 +217,8 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             usingStepCounter = sensorManager.registerListener(
                 this,
                 counter,
-                SensorManager.SENSOR_DELAY_NORMAL
+                SensorManager.SENSOR_DELAY_NORMAL,
+                sensorHandler
             )
         }
 
@@ -217,7 +228,8 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
                 usingStepDetector = sensorManager.registerListener(
                     this,
                     detector,
-                    SensorManager.SENSOR_DELAY_NORMAL
+                    SensorManager.SENSOR_DELAY_NORMAL,
+                    sensorHandler
                 )
             }
         }
@@ -311,7 +323,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
                 GPS_UPDATE_INTERVAL_MILLIS,
                 0f,
                 this,
-                Looper.getMainLooper()
+                sensorThread.looper
             )
         } catch (_: SecurityException) {
             // Permission may have been revoked while the service was running.
