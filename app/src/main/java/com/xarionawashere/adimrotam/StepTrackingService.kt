@@ -306,6 +306,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         val active = store.getActiveWorkout()
         activeWorkoutId = active?.id ?: 0L
         if (store.isTrackingEnabled()) ensureStepSensorsRegistered()
+        ensureHeartRateRegistered()
         if (active != null && !active.isPaused) {
             lastAcceptedLocation = null
             startLocationUpdatesIfPermitted()
@@ -507,10 +508,12 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
 
     private fun broadcastDataChanged() {
         sendBroadcast(Intent(ACTION_DATA_CHANGED).setPackage(packageName))
+        sendBroadcast(Intent(this, StepWidgetProvider::class.java).setAction(StepWidgetProvider.ACTION_REFRESH))
     }
 
     companion object {
         const val ACTION_ENABLE_TRACKING = "com.xarionawashere.adimrotam.ENABLE_TRACKING"
+        const val ACTION_ENABLE_HEART_RATE = "com.xarionawashere.adimrotam.ENABLE_HEART_RATE"
         const val ACTION_RESTORE_SERVICE = "com.xarionawashere.adimrotam.RESTORE_SERVICE"
         const val ACTION_DISABLE_TRACKING = "com.xarionawashere.adimrotam.DISABLE_TRACKING"
         const val ACTION_START_WORKOUT = "com.xarionawashere.adimrotam.START_WORKOUT"
