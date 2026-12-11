@@ -1,6 +1,11 @@
 package com.xarionawashere.adimrotam
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
@@ -29,14 +34,19 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,11 +58,149 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+
+    private lateinit var store: LocalFitnessStore
+    private var pendingAction: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { AdimRotamApp() }
+        store = LocalFitnessStore(applicationContext)
+
+        if (store.isTrackingEnabled()) {
+            if (hasActivityRecognitionPermission()) {
+                startTrackingService(StepTrackingService.ACTION_ENABLE_TRACKING)
+            } else {
+                store.setTrackingEnabled(false)
+            }
+        }
+
+        setContent {
+            AdimRotamApp(
+                store = store,
+                onEnableTracking = { enableStepTracking() },
+                onDisableTracking = {
+                    store.setTrackingEnabled(false)
+                    startTrackingService(StepTrackingService.ACTION_DISABLE_TRACKING)
+                },
+                onStartWalk = { startWalking() },
+                onPauseWalk = { sendServiceAction(StepTrackingService.ACTION_PAUSE_WORKOUT) },
+                onResumeWalk = { sendServiceAction(StepTrackingService.ACTION_RESUME_WORKOUT) },
+                onFinishWalk = { sendServiceAction(StepTrackingService.ACTION_FINISH_WORKOUT) }
+            )
+        }
+    }
+
+    private fun enableStepTracking() {
+        if (hasActivityRecognitionPermission()) {
+            startTrackingService(StepTrackingService.ACTION_ENABLE_TRACKING)
+            return
+        }
+        pendingAction = StepTrackingService.ACTION_ENABLE_TRACKING
+        requestPermissions(
+            arrayOf(Manifest.permission.ACTIVITY_RECOGNITION),
+            REQUEST_ACTIVITY_RECOGNITION
+        )
+    }
+
+    private fun startWalking() {
+        if (hasActivityRecognitionPermission()) {
+            requestLocationThenStartWalk()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            pendingAction = StepTrackingService.ACTION_START_WORKOUT
+            requestPermissions(
+                arrayOf(Manifest.permission.ACTIVITY_RECOGNITION),
+                REQUEST_ACTIVITY_RECOGNITION
+            )
+        } else {
+            requestLocationThenStartWalk()
+        }
+    }
+
+    private fun requestLocationThenStartWalk() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            startTrackingService(StepTrackingService.ACTION_START_WORKOUT)
+            return
+        }
+        pendingAction = StepTrackingService.ACTION_START_WORKOUT
+        requestPermissions(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ),
+            REQUEST_LOCATION
+        )
+    }
+
+    @Deprecated("Uses the platform permission callback to keep the project dependency-light.")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val action = pendingAction ?: return
+
+        when (requestCode) {
+            REQUEST_ACTIVITY_RECOGNITION -> {
+                pendingAction = null
+                val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+                if (action == StepTrackingService.ACTION_ENABLE_TRACKING) {
+                    if (granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        startTrackingService(StepTrackingService.ACTION_ENABLE_TRACKING)
+                    } else {
+                        Toast.makeText(
+                            this,
+                            "Adım sayımı için fiziksel aktivite izni gerekiyor.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else if (action == StepTrackingService.ACTION_START_WORKOUT) {
+                    // Time/GPS tracking can still work if activity recognition is denied.
+                    requestLocationThenStartWalk()
+                }
+            }
+
+            REQUEST_LOCATION -> {
+                pendingAction = null
+                val hasLocation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (hasLocation || hasActivityRecognitionPermission()) {
+                    startTrackingService(StepTrackingService.ACTION_START_WORKOUT)
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Yürüyüş kaydı için konum veya fiziksel aktivite izni gerekiyor.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun hasActivityRecognitionPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun startTrackingService(action: String) {
+        val intent = Intent(this, StepTrackingService::class.java).setAction(action)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+        else startService(intent)
+    }
+
+    private fun sendServiceAction(action: String) = startTrackingService(action)
+
+    companion object {
+        private const val REQUEST_ACTIVITY_RECOGNITION = 4101
+        private const val REQUEST_LOCATION = 4102
     }
 }
 
@@ -63,80 +211,123 @@ private val Turquoise = Color(0xFF40E6D1)
 private val SkyBlue = Color(0xFF49B8F5)
 private val SoftWhite = Color(0xFFF4F8FF)
 private val MutedBlue = Color(0xFFA4B5CB)
+private val StepGreen = Color(0xFF55D99A)
 
 @Composable
-private fun AdimRotamApp() {
-    var isDarkTheme by rememberSaveable { mutableStateOf(true) }
-    var showWalkInfo by rememberSaveable { mutableStateOf(false) }
+private fun AdimRotamApp(
+    store: LocalFitnessStore,
+    onEnableTracking: () -> Unit,
+    onDisableTracking: () -> Unit,
+    onStartWalk: () -> Unit,
+    onPauseWalk: () -> Unit,
+    onResumeWalk: () -> Unit,
+    onFinishWalk: () -> Unit
+) {
+    var darkTheme by rememberSaveable { mutableStateOf(true) }
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
+    var steps by remember { mutableStateOf(0) }
+    var goal by remember { mutableStateOf(store.getDailyGoal()) }
+    var trackingEnabled by remember { mutableStateOf(store.isTrackingEnabled()) }
+    var activeWorkout by remember { mutableStateOf(store.getActiveWorkout()) }
+    var recentWorkouts by remember { mutableStateOf(store.getRecentWorkouts(30)) }
+    var week by remember { mutableStateOf(store.getLastSevenDays()) }
+    var finishConfirmation by rememberSaveable { mutableStateOf(false) }
 
-    AdimRotamTheme(darkTheme = isDarkTheme) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
-        ) {
+    LaunchedEffect(store) {
+        while (true) {
+            steps = store.getStepsForDay()
+            goal = store.getDailyGoal()
+            trackingEnabled = store.isTrackingEnabled()
+            activeWorkout = store.getActiveWorkout()
+            recentWorkouts = store.getRecentWorkouts(30)
+            week = store.getLastSevenDays()
+            delay(1_500L)
+        }
+    }
+
+    AdimRotamTheme(darkTheme = darkTheme) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp
+                ) {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Text("⌂", fontSize = 21.sp) },
+                        label = { Text("Bugün") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Text("◷", fontSize = 21.sp) },
+                        label = { Text("Geçmiş") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Text("⚙", fontSize = 20.sp) },
+                        label = { Text("Ayarlar") }
+                    )
+                }
+            }
+        ) { scaffoldPadding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(scaffoldPadding)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp)
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 24.dp)
             ) {
                 Spacer(Modifier.height(16.dp))
                 AppHeader(
-                    darkTheme = isDarkTheme,
-                    onThemeToggle = { isDarkTheme = !isDarkTheme }
+                    darkTheme = darkTheme,
+                    onThemeToggle = { darkTheme = !darkTheme }
                 )
-                Spacer(Modifier.height(26.dp))
-                DailyGoalCard()
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    StatCard(
-                        title = "MESAFE",
-                        value = "— km",
-                        caption = "Yürüyüş kaydıyla",
-                        modifier = Modifier.weight(1f)
+                Spacer(Modifier.height(22.dp))
+
+                when (selectedTab) {
+                    0 -> TodayScreen(
+                        steps = steps,
+                        goal = goal,
+                        trackingEnabled = trackingEnabled,
+                        activeWorkout = activeWorkout,
+                        recentWorkouts = recentWorkouts.take(2),
+                        week = week,
+                        elapsedSeconds = activeWorkout?.let {
+                            store.getWorkoutElapsedSeconds(it.id)
+                        } ?: 0L,
+                        onEnableTracking = onEnableTracking,
+                        onDisableTracking = onDisableTracking,
+                        onStartWalk = onStartWalk,
+                        onPauseWalk = onPauseWalk,
+                        onResumeWalk = onResumeWalk,
+                        onFinishWalk = { finishConfirmation = true },
+                        onOpenHistory = { selectedTab = 1 }
                     )
-                    StatCard(
-                        title = "AKTİF SÜRE",
-                        value = "— dk",
-                        caption = "İlk rotanı bekliyor",
-                        modifier = Modifier.weight(1f)
+
+                    1 -> HistoryScreen(
+                        workouts = recentWorkouts,
+                        onStartWalk = onStartWalk
+                    )
+
+                    else -> SettingsScreen(
+                        goal = goal,
+                        trackingEnabled = trackingEnabled,
+                        onGoalChange = { newGoal ->
+                            store.setDailyGoal(newGoal)
+                            goal = store.getDailyGoal()
+                        },
+                        onTrackingToggle = {
+                            if (trackingEnabled) onDisableTracking() else onEnableTracking()
+                        }
                     )
                 }
-                Spacer(Modifier.height(26.dp))
-                Text(
-                    text = "HAREKETE GEÇ",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
-                )
-                Spacer(Modifier.height(10.dp))
-                StartWalkingCard(onStart = { showWalkInfo = true })
-                Spacer(Modifier.height(26.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Son yürüyüşlerin",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "0",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                EmptyHistoryCard()
-                Spacer(Modifier.height(26.dp))
+
+                Spacer(Modifier.height(22.dp))
                 Text(
                     text = "ADIMROTAM  •  HER ADIMDA KENDİ ROTAN",
                     modifier = Modifier.fillMaxWidth(),
@@ -145,28 +336,29 @@ private fun AdimRotamApp() {
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 1.1.sp
                 )
+                Spacer(Modifier.height(8.dp))
             }
         }
 
-        if (showWalkInfo) {
+        if (finishConfirmation) {
             AlertDialog(
-                onDismissRequest = { showWalkInfo = false },
-                title = {
-                    Text(
-                        text = "GPS kaydı sıradaki adımda",
-                        fontWeight = FontWeight.Bold
-                    )
-                },
+                onDismissRequest = { finishConfirmation = false },
+                title = { Text("Yürüyüşü bitir?", fontWeight = FontWeight.Bold) },
                 text = {
-                    Text(
-                        "Bu ilk sürümde uygulama iskeleti ve tema hazır. " +
-                            "Gerçek adım sensörü, GPS rota kaydı ve yürüyüş geçmişi " +
-                            "bir sonraki geliştirme adımında eklenecek."
-                    )
+                    Text("Oturum yerel geçmişine kaydedilecek. Daha sonra süre, mesafe ve adım özetini görebileceksin.")
                 },
                 confirmButton = {
-                    TextButton(onClick = { showWalkInfo = false }) {
-                        Text("Anladım")
+                    TextButton(onClick = {
+                        finishConfirmation = false
+                        onFinishWalk()
+                        selectedTab = 1
+                    }) {
+                        Text("Kaydet ve bitir")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { finishConfirmation = false }) {
+                        Text("Devam et")
                     }
                 },
                 containerColor = MaterialTheme.colorScheme.surface
@@ -207,7 +399,6 @@ private fun AdimRotamTheme(
             outline = Color(0xFFD5E0EC)
         )
     }
-
     MaterialTheme(colorScheme = colors, content = content)
 }
 
@@ -261,11 +452,116 @@ private fun AppHeader(
 }
 
 @Composable
-private fun DailyGoalCard() {
-    val goal = 8_000
-    val steps = 0
-    val progress = calculateStepProgress(steps, goal)
+private fun TodayScreen(
+    steps: Int,
+    goal: Int,
+    trackingEnabled: Boolean,
+    activeWorkout: WorkoutSummary?,
+    recentWorkouts: List<WorkoutSummary>,
+    week: List<DailySteps>,
+    elapsedSeconds: Long,
+    onEnableTracking: () -> Unit,
+    onDisableTracking: () -> Unit,
+    onStartWalk: () -> Unit,
+    onPauseWalk: () -> Unit,
+    onResumeWalk: () -> Unit,
+    onFinishWalk: () -> Unit,
+    onOpenHistory: () -> Unit
+) {
+    Column {
+        Text(
+            text = SimpleDateFormat("EEEE, d MMMM", Locale.forLanguageTag("tr-TR"))
+                .format(Date()).replaceFirstChar { it.titlecase(Locale.forLanguageTag("tr-TR")) },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Bugün kendin için bir adım at.",
+            color = MaterialTheme.colorScheme.onBackground,
+            fontSize = 23.sp,
+            lineHeight = 29.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(18.dp))
 
+        DailyGoalCard(
+            steps = steps,
+            goal = goal,
+            trackingEnabled = trackingEnabled,
+            onTrackingClick = if (trackingEnabled) onDisableTracking else onEnableTracking
+        )
+
+        Spacer(Modifier.height(13.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            StatCard(
+                title = "BUGÜNÜN ADIMI",
+                value = "%,d".format(Locale.getDefault(), steps),
+                caption = "Yerel sensör kaydı",
+                modifier = Modifier.weight(1f)
+            )
+            StatCard(
+                title = "KAYITLI YÜRÜYÜŞ",
+                value = recentWorkouts.size.toString(),
+                caption = "Son kayıtlar",
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(25.dp))
+        SectionHeading(title = "YÜRÜYÜŞ", action = if (activeWorkout == null) null else "KAYITTA")
+        Spacer(Modifier.height(11.dp))
+        WorkoutCard(
+            workout = activeWorkout,
+            elapsedSeconds = elapsedSeconds,
+            onStart = onStartWalk,
+            onPause = onPauseWalk,
+            onResume = onResumeWalk,
+            onFinish = onFinishWalk
+        )
+
+        Spacer(Modifier.height(25.dp))
+        SectionHeading("Son 7 gün")
+        Spacer(Modifier.height(12.dp))
+        WeeklyActivityCard(days = week, goal = goal)
+
+        Spacer(Modifier.height(25.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Son yürüyüşlerin",
+                color = MaterialTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onOpenHistory) { Text("Tümünü gör") }
+        }
+        Spacer(Modifier.height(5.dp))
+        if (recentWorkouts.isEmpty()) {
+            EmptyHistoryCard()
+        } else {
+            recentWorkouts.forEach { workout ->
+                Spacer(Modifier.height(8.dp))
+                CompactWorkoutCard(workout)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyGoalCard(
+    steps: Int,
+    goal: Int,
+    trackingEnabled: Boolean,
+    onTrackingClick: () -> Unit
+) {
+    val progress = calculateStepProgress(steps, goal)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -276,7 +572,7 @@ private fun DailyGoalCard() {
                 )
             )
     ) {
-        Column(modifier = Modifier.padding(24.dp)) {
+        Column(modifier = Modifier.padding(22.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -296,34 +592,32 @@ private fun DailyGoalCard() {
                         .padding(horizontal = 11.dp, vertical = 7.dp)
                 ) {
                     Text(
-                        text = "HEDEF  8.000",
+                        text = "HEDEF  %,d".format(Locale.getDefault(), goal),
                         color = Turquoise,
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.3.sp
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = steps.toString(),
+                    text = "%,d".format(Locale.getDefault(), steps),
                     color = Color.White,
-                    fontSize = 58.sp,
-                    lineHeight = 62.sp,
+                    fontSize = 54.sp,
+                    lineHeight = 60.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-2.5).sp
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(9.dp))
                 Text(
                     text = "adım",
                     modifier = Modifier.padding(bottom = 9.dp),
                     color = Color(0xFFD3E6F4),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 16.sp
                 )
             }
-            Spacer(Modifier.height(21.dp))
+            Spacer(Modifier.height(17.dp))
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier
@@ -333,44 +627,532 @@ private fun DailyGoalCard() {
                 color = Turquoise,
                 trackColor = Color.White.copy(alpha = 0.14f)
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(9.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${(progress * 100).toInt()}% tamamlandı",
+                    text = "%d%% tamamlandı".format((progress * 100).toInt()),
                     color = Color(0xFFE1EDF8),
                     fontSize = 12.sp
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "${remainingSteps(steps, goal)} adım kaldı",
+                    text = "%,d adım kaldı".format(Locale.getDefault(), remainingSteps(steps, goal)),
                     color = Color(0xFFE1EDF8),
                     fontSize = 12.sp
                 )
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             Surface(
                 color = Color.White.copy(alpha = 0.08f),
-                shape = RoundedCornerShape(13.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("i", color = Turquoise, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Adım sensörü henüz etkinleştirilmedi.",
-                        color = Color(0xFFD3E6F4),
+                        text = if (trackingEnabled) "●" else "○",
+                        color = if (trackingEnabled) StepGreen else Color(0xFFFFC66D),
                         fontSize = 12.sp
                     )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (trackingEnabled) "Arka plan adım takibi açık" else "Adım takibi kapalı",
+                            color = Color(0xFFD3E6F4),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (trackingEnabled) {
+                                "Başlatılan hizmet bildirimle çalışır."
+                            } else {
+                                "Önceden atılan adımlar geriye dönük eklenmez."
+                            },
+                            color = Color(0xFFB6CDE0),
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp
+                        )
+                    }
+                    TextButton(
+                        onClick = onTrackingClick,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = if (trackingEnabled) "Durdur" else "Etkinleştir",
+                            color = Turquoise,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WorkoutCard(
+    workout: WorkoutSummary?,
+    elapsedSeconds: Long,
+    onStart: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onFinish: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Brush.linearGradient(listOf(Turquoise, SkyBlue))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("↗", color = NightNavy, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (workout == null) "Yeni bir rota keşfet" else "Yürüyüş devam ediyor",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = if (workout == null) {
+                            "Süreyi, adımlarını ve GPS uygunsa rotanı kaydet."
+                        } else if (workout.isPaused) {
+                            "Kayıt duraklatıldı; süre ve konum örnekleri bekliyor."
+                        } else {
+                            "Aktif süre ve kabul edilen GPS noktaları kaydediliyor."
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+
+            if (workout == null) {
+                Spacer(Modifier.height(17.dp))
+                Button(
+                    onClick = onStart,
+                    modifier = Modifier.fillMaxWidth().height(51.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Turquoise,
+                        contentColor = NightNavy
+                    )
+                ) {
+                    Text("Yürüyüşe başla", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("→", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Spacer(Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    WorkoutMetric(
+                        label = "SÜRE",
+                        value = formatDuration(elapsedSeconds),
+                        modifier = Modifier.weight(1f)
+                    )
+                    WorkoutMetric(
+                        label = "MESAFE",
+                        value = formatDistance(workout.distanceMeters),
+                        modifier = Modifier.weight(1f)
+                    )
+                    WorkoutMetric(
+                        label = "ADIM",
+                        value = "%,d".format(Locale.getDefault(), workout.steps),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(15.dp))
+                Text(
+                    text = if (workout.distanceMeters <= 0.0) {
+                        "İlk GPS konumu bekleniyor. Konum izni yoksa oturum süre/adım kaydıyla devam eder."
+                    } else {
+                        "Mesafe, yeterli doğruluğa sahip GPS noktalarından hesaplanır."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Button(
+                        onClick = if (workout.isPaused) onResume else onPause,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text(if (workout.isPaused) "Devam et" else "Duraklat")
+                    }
+                    FilledTonalButton(
+                        onClick = onFinish,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("Bitir ve kaydet")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkoutMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(15.dp),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)) {
+            Text(
+                label,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                value,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun WeeklyActivityCard(days: List<DailySteps>, goal: Int) {
+    val maxValue = maxOf(goal, days.maxOfOrNull { it.steps } ?: 0, 1)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Günlük adımlar",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        "Hedef çizgisi: %,d adım".format(Locale.getDefault(), goal),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+                Text("7 GÜN", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(15.dp))
+            days.forEach { day ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = dayLabel(day.dayKey),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        modifier = Modifier.width(38.dp)
+                    )
+                    LinearProgressIndicator(
+                        progress = { (day.steps.toFloat() / maxValue).coerceIn(0f, 1f) },
+                        modifier = Modifier.weight(1f).height(7.dp).clip(CircleShape),
+                        color = if (day.steps >= goal) StepGreen else MaterialTheme.colorScheme.secondary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    Text(
+                        text = if (day.steps >= 1_000) "%.1fk".format(Locale.getDefault(), day.steps / 1_000.0)
+                        else day.steps.toString(),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.width(46.dp).padding(start = 8.dp)
+                    )
+                }
+            }
+            Text(
+                "Takip açılmadan önceki günlere ait geçmiş adım verileri otomatik olarak doldurulmaz.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+                lineHeight = 14.sp,
+                modifier = Modifier.padding(top = 9.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HistoryScreen(
+    workouts: List<WorkoutSummary>,
+    onStartWalk: () -> Unit
+) {
+    Column {
+        Text(
+            "Yürüyüş geçmişin",
+            color = MaterialTheme.colorScheme.onBackground,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            "Tüm oturumlar yalnızca bu cihazdaki yerel veritabanında tutulur.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp,
+            lineHeight = 18.sp
+        )
+        Spacer(Modifier.height(18.dp))
+        if (workouts.isEmpty()) {
+            EmptyHistoryCard()
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onStartWalk,
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(15.dp)
+            ) {
+                Text("İlk yürüyüşünü kaydet")
+            }
+        } else {
+            Text(
+                text = "${workouts.size} kayıt gösteriliyor",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(8.dp))
+            workouts.forEach { workout ->
+                Spacer(Modifier.height(9.dp))
+                CompactWorkoutCard(workout)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    goal: Int,
+    trackingEnabled: Boolean,
+    onGoalChange: (Int) -> Unit,
+    onTrackingToggle: () -> Unit
+) {
+    Column {
+        Text(
+            "Ayarlar",
+            color = MaterialTheme.colorScheme.onBackground,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            "Hedefini ve cihazındaki takip davranışını kontrol et.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(18.dp))
+
+        SettingsCard(title = "Günlük adım hedefi", subtitle = "Kişisel hedefin her gün için uygulanır.") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalButton(
+                    onClick = { onGoalChange(goal - 500) },
+                    enabled = goal > LocalFitnessStore.MIN_DAILY_GOAL,
+                    modifier = Modifier.size(52.dp),
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text("−", fontSize = 25.sp)
+                }
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "%,d".format(Locale.getDefault(), goal),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 27.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text("adım / gün", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                }
+                FilledTonalButton(
+                    onClick = { onGoalChange(goal + 500) },
+                    enabled = goal < LocalFitnessStore.MAX_DAILY_GOAL,
+                    modifier = Modifier.size(52.dp),
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text("+", fontSize = 23.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        SettingsCard(
+            title = "Arka plan adım takibi",
+            subtitle = if (trackingEnabled) {
+                "Ön plan hizmeti ve kalıcı bildirimle çalışır. Durdurduğunda yeni adımlar kaydedilmez."
+            } else {
+                "Uygulama kapalıyken adım kaydetmek için açık olmalıdır."
+            }
+        ) {
+            Button(
+                onClick = onTrackingToggle,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(15.dp),
+                colors = if (trackingEnabled) {
+                    ButtonDefaults.filledTonalButtonColors()
+                } else {
+                    ButtonDefaults.buttonColors(
+                        containerColor = Turquoise,
+                        contentColor = NightNavy
+                    )
+                }
+            ) {
+                Text(
+                    if (trackingEnabled) "Adım takibini durdur" else "Adım takibini etkinleştir",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        SettingsCard(
+            title = "Gizlilik ve çevrimdışı çalışma",
+            subtitle = "Hesap, bulut, reklam izleyicisi veya sunucu senkronizasyonu yoktur. Adım verileri, yürüyüş oturumları ve GPS noktaları cihazdaki SQLite veritabanında saklanır. Android sistem yedeklemesi bu uygulama için kapalıdır."
+        ) { }
+
+        Spacer(Modifier.height(12.dp))
+        SettingsCard(
+            title = "Sensör ve konum doğruluğu",
+            subtitle = "Adım sayımı cihazın donanımsal step-counter/step-detector sensörüne bağlıdır. GPS mesafesi yalnızca yeterli doğruluktaki konum örneklerinden hesaplanır; GPS kapalıysa yürüyüş süresi ve sensör izin veriyorsa adımlar kaydedilmeye devam eder."
+        ) { }
+    }
+}
+
+@Composable
+private fun SettingsCard(
+    title: String,
+    subtitle: String,
+    content: @Composable () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(modifier = Modifier.padding(17.dp)) {
+            Text(
+                title,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                subtitle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun CompactWorkoutCard(workout: WorkoutSummary) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("↗", color = MaterialTheme.colorScheme.primary, fontSize = 22.sp)
+                }
+                Spacer(Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        SimpleDateFormat("d MMM yyyy · HH:mm", Locale.forLanguageTag("tr-TR"))
+                            .format(Date(workout.startedAtMillis)),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        "Yürüyüş kaydı",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+                Text(
+                    formatDistance(workout.distanceMeters),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HistoryMetric("Süre", formatDuration(workout.durationSeconds), Modifier.weight(1f))
+                HistoryMetric("Adım", "%,d".format(Locale.getDefault(), workout.steps), Modifier.weight(1f))
+                HistoryMetric("Kalori", "~" + workout.calories, Modifier.weight(1f))
+            }
+            if (workout.distanceMeters <= 0.0) {
+                Text(
+                    "Bu oturumda geçerli GPS noktası kaydedilmedi.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+        Spacer(Modifier.height(3.dp))
+        Text(value, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
     }
 }
 
@@ -388,87 +1170,57 @@ private fun StatCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(15.dp)) {
             Text(
-                text = title,
+                title,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp,
+                letterSpacing = 1.0.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(11.dp))
             Text(
-                text = value,
+                value,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 23.sp,
-                fontWeight = FontWeight.ExtraBold
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
-                text = caption,
+                caption,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp,
-                lineHeight = 15.sp
+                fontSize = 10.sp,
+                lineHeight = 14.sp
             )
         }
     }
 }
 
 @Composable
-private fun StartWalkingCard(onStart: () -> Unit) {
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+private fun SectionHeading(title: String, action: String? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Brush.linearGradient(listOf(Turquoise, SkyBlue))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "↗",
-                        color = NightNavy,
-                        fontSize = 27.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(Modifier.width(13.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Yeni bir rota keşfet",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Yürüyüşlerini tek yerde topla.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
-                    )
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-            Button(
-                onClick = onStart,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Turquoise,
-                    contentColor = NightNavy
-                )
-            ) {
-                Text("Yürüyüşe başla", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Spacer(Modifier.width(8.dp))
-                Text("→", fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            }
+        Text(
+            title,
+            color = MaterialTheme.colorScheme.onBackground,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f)
+        )
+        if (action != null) {
+            Text(
+                action,
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.9.sp
+            )
         }
     }
 }
@@ -493,24 +1245,19 @@ private fun EmptyHistoryCard() {
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "⌁",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("⌁", color = MaterialTheme.colorScheme.primary, fontSize = 25.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.width(13.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Henüz yürüyüş kaydın yok",
+                    "Henüz yürüyüş kaydın yok",
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "İlk rotan kaydedildiğinde burada görünecek.",
+                    "İlk yürüyüşünü bitirip kaydettiğinde burada göreceksin.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     lineHeight = 17.sp
