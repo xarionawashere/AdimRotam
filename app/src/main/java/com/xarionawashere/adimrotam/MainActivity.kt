@@ -385,6 +385,7 @@ private data class DashboardSnapshot(
     val activeWorkout: WorkoutSummary?,
     val recentWorkouts: List<WorkoutSummary>,
     val week: List<DailySteps>,
+    val allDays: List<DailySteps>,
     val elapsedSeconds: Long
 )
 
@@ -413,6 +414,7 @@ private fun AdimRotamApp(
     var activeWorkout by remember { mutableStateOf<WorkoutSummary?>(null) }
     var recentWorkouts by remember { mutableStateOf(emptyList<WorkoutSummary>()) }
     var week by remember { mutableStateOf(emptyList<DailySteps>()) }
+    var allDays by remember { mutableStateOf(emptyList<DailySteps>()) }
     var elapsedSeconds by remember { mutableStateOf(0L) }
     var finishConfirmation by rememberSaveable { mutableStateOf(false) }
 
@@ -427,8 +429,9 @@ private fun AdimRotamApp(
                     goal = store.getDailyGoal(),
                     trackingEnabled = store.isTrackingEnabled(),
                     activeWorkout = active,
-                    recentWorkouts = store.getRecentWorkouts(30),
+                    recentWorkouts = store.getRecentWorkouts(200),
                     week = store.getLastSevenDays(),
+                    allDays = store.getAllDailySteps(),
                     elapsedSeconds = active?.let {
                         store.getWorkoutElapsedSeconds(it.id)
                     } ?: 0L
@@ -440,6 +443,7 @@ private fun AdimRotamApp(
             activeWorkout = snapshot.activeWorkout
             recentWorkouts = snapshot.recentWorkouts
             week = snapshot.week
+            allDays = snapshot.allDays
             elapsedSeconds = snapshot.elapsedSeconds
             delay(1_500L)
         }
@@ -515,6 +519,8 @@ private fun AdimRotamApp(
 
                     1 -> HistoryScreen(
                         workouts = recentWorkouts,
+                        allDays = allDays,
+                        goal = goal,
                         onStartWalk = onStartWalk
                     )
 
@@ -1135,6 +1141,8 @@ private fun WeeklyActivityCard(days: List<DailySteps>, goal: Int) {
 @Composable
 private fun HistoryScreen(
     workouts: List<WorkoutSummary>,
+    allDays: List<DailySteps>,
+    goal: Int,
     onStartWalk: () -> Unit
 ) {
     Column {
@@ -1151,7 +1159,13 @@ private fun HistoryScreen(
             fontSize = 13.sp,
             lineHeight = 18.sp
         )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
+        StepStatisticsSection(
+            allDays = allDays,
+            workouts = workouts,
+            goal = goal
+        )
+        Spacer(Modifier.height(4.dp))
         if (workouts.isEmpty()) {
             EmptyHistoryCard()
             Spacer(Modifier.height(12.dp))
