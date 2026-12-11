@@ -465,7 +465,7 @@ private fun InteractiveRouteMap(
                 y += step
             }
             if (points.isEmpty()) return@Canvas
-            val zoom = OfflineMapRepository.zoomForRoute(points)
+            val zoom = tiles.firstOrNull()?.zoomLevel ?: OfflineMapRepository.zoomForRoute(points)
             val world = points.map { mercatorWorldPoint(it.latitude, it.longitude, zoom) }
             val minX = world.minOf { it.x }
             val maxX = world.maxOf { it.x }
