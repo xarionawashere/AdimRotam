@@ -71,3 +71,16 @@ internal fun calculateStepCounterUpdate(
         resetBaseline = false
     )
 }
+
+
+internal fun formatDayLabel(dayKey: String): String = runCatching {
+    val date = java.time.LocalDate.parse(dayKey)
+    date.format(
+        java.time.format.DateTimeFormatter.ofPattern(
+            "EE",
+            Locale.forLanguageTag("tr-TR")
+        )
+    ).replaceFirstChar {
+        if (it.isLowerCase()) it.titlecase(Locale.forLanguageTag("tr-TR")) else it.toString()
+    }
+}.getOrDefault("—")
