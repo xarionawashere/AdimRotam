@@ -64,8 +64,17 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         lastAnnouncedKilometer = ((active?.distanceMeters ?: 0.0) / 1_000.0).toInt()
         textToSpeech = TextToSpeech(applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                textToSpeech?.language = Locale.forLanguageTag("tr-TR")
-                textToSpeechReady = true
+                val engine = textToSpeech
+                val offlineTurkishVoice = engine?.voices?.firstOrNull {
+                    it.locale.language == "tr" && !it.isNetworkConnectionRequired
+                }
+                if (engine != null && offlineTurkishVoice != null) {
+                    engine.voice = offlineTurkishVoice
+                    textToSpeechReady = true
+                } else {
+                    // Never silently fall back to a network-requiring voice for "offline" coaching.
+                    textToSpeechReady = false
+                }
             }
         }
     }
