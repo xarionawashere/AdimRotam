@@ -139,7 +139,7 @@ internal fun heartRateZones(
     val seconds = LongArray(5)
     samples.sortedBy { it.timestampMillis }.zipWithNext().forEach { (sample, next) ->
         val interval = ((next.timestampMillis - sample.timestampMillis) / 1_000L)
-            .coerceIn(0L, 10L)
+            .coerceIn(0L, 60L)
         heartRateZoneIndex(sample.bpm, maxHeartRate)?.let { zone ->
             seconds[zone - 1] += interval
         }
