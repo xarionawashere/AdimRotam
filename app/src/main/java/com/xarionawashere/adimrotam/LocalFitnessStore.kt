@@ -149,6 +149,14 @@ internal class LocalFitnessStore(context: Context) :
             .apply()
     }
 
+    /** Clear the hardware baseline so paused tracking cannot be counted retroactively. */
+    fun clearRawStepCounterBaseline() {
+        preferences.edit()
+            .remove(KEY_LAST_RAW_STEPS)
+            .remove(KEY_LAST_RAW_DAY)
+            .apply()
+    }
+
     fun beginWorkout(nowMillis: Long = System.currentTimeMillis()): Long {
         val values = ContentValues().apply {
             put("started_at", nowMillis)
