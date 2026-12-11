@@ -1,5 +1,7 @@
 package com.xarionawashere.adimrotam
 
+import com.xarionawashere.adimrotam.domain.model.*
+import com.xarionawashere.adimrotam.domain.route.haversineDistanceMeters
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream

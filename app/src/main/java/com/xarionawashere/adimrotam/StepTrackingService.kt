@@ -1,5 +1,8 @@
 package com.xarionawashere.adimrotam
 
+import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
+import com.xarionawashere.adimrotam.domain.model.*
+import com.xarionawashere.adimrotam.domain.calculation.*
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -43,7 +46,6 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     private var usingStepCounter = false
     private var usingStepDetector = false
     private var activeWorkoutId = 0L
-    private var heartRateSensor: Sensor? = null
     private var lastAcceptedLocation: Location? = null
     private var textToSpeech: TextToSpeech? = null
     @Volatile private var textToSpeechReady = false
@@ -111,15 +113,8 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
                 ensureStepSensorsRegistered()
                 val active = store.getActiveWorkout()
                 if (active != null && !active.isPaused) {
-                    ensureHeartRateRegistered()
                     startLocationUpdatesIfPermitted()
-                } else {
-                    unregisterHeartRateSensor()
                 }
-            }
-            ACTION_ENABLE_HEART_RATE -> {
-                val active = store.getActiveWorkout()
-                if (active != null && !active.isPaused) ensureHeartRateRegistered()
             }
             ACTION_RESTORE_SERVICE -> restoreServiceState()
             ACTION_DISABLE_TRACKING -> disableStepTracking()
@@ -158,13 +153,6 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
                 if (!usingStepCounter) recordStepDelta(today, 1)
             }
 
-            Sensor.TYPE_HEART_RATE -> {
-                val bpm = event.values.firstOrNull()?.toInt() ?: return
-                if (activeWorkoutId > 0L) {
-                    store.addHeartRateSample(activeWorkoutId, System.currentTimeMillis(), bpm)
-                    broadcastDataChanged()
-                }
-            }
         }
     }
 
@@ -249,32 +237,12 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             activeWorkoutId = store.beginWorkout()
             lastAcceptedLocation = null
             lastAnnouncedKilometer = 0
-            ensureHeartRateRegistered()
             startLocationUpdatesIfPermitted()
             updateForegroundNotification(isWorkout = true)
             speak("Yürüyüş otomatik olarak algılandı.")
             workout = store.getWorkout(activeWorkoutId)
         }
         broadcastDataChanged()
-    }
-
-    private fun ensureHeartRateRegistered() {
-        if (checkSelfPermission(Manifest.permission.BODY_SENSORS) != PackageManager.PERMISSION_GRANTED) {
-            unregisterHeartRateSensor()
-            return
-        }
-        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE) ?: return
-        if (heartRateSensor == sensor) return
-        unregisterHeartRateSensor()
-        val registered = runCatching {
-            sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
-        }.getOrDefault(false)
-        if (registered) heartRateSensor = sensor
-    }
-
-    private fun unregisterHeartRateSensor() {
-        heartRateSensor?.let { sensorManager.unregisterListener(this, it) }
-        heartRateSensor = null
     }
 
     private fun maybeAnnounceDistance() {
@@ -325,9 +293,8 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     }
 
     private fun unregisterStepSensors() {
-        // This listener also receives optional heart-rate samples, so always unregister it.
+        // Release both step-counter and step-detector registrations.
         sensorManager.unregisterListener(this)
-        heartRateSensor = null
         usingStepCounter = false
         usingStepDetector = false
     }
@@ -337,11 +304,9 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         activeWorkoutId = active?.id ?: 0L
         if (store.isTrackingEnabled()) ensureStepSensorsRegistered()
         if (active != null && !active.isPaused) {
-            ensureHeartRateRegistered()
             lastAcceptedLocation = null
             startLocationUpdatesIfPermitted()
         } else {
-            unregisterHeartRateSensor()
         }
     }
 
@@ -355,7 +320,6 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             active.id
         }
         lastAcceptedLocation = null
-        ensureHeartRateRegistered()
         updateForegroundNotification(isWorkout = true)
         startLocationUpdatesIfPermitted()
     }
@@ -364,7 +328,6 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         if (activeWorkoutId <= 0L) return
         store.pauseWorkout(activeWorkoutId)
         stopLocationUpdates()
-        unregisterHeartRateSensor()
         lastAcceptedLocation = null
         updateForegroundNotification(isWorkout = true)
     }
@@ -374,7 +337,6 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         if (activeWorkoutId <= 0L) return
         store.resumeWorkout(activeWorkoutId)
         lastAcceptedLocation = null
-        ensureHeartRateRegistered()
         updateForegroundNotification(isWorkout = true)
         startLocationUpdatesIfPermitted()
     }
@@ -382,7 +344,6 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     private fun finishWorkout() {
         if (activeWorkoutId > 0L) store.finishWorkout(activeWorkoutId)
         activeWorkoutId = 0L
-        unregisterHeartRateSensor()
         lastAcceptedLocation = null
         stopLocationUpdates()
 
@@ -549,7 +510,6 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
 
     companion object {
         const val ACTION_ENABLE_TRACKING = "com.xarionawashere.adimrotam.ENABLE_TRACKING"
-        const val ACTION_ENABLE_HEART_RATE = "com.xarionawashere.adimrotam.ENABLE_HEART_RATE"
         const val ACTION_RESTORE_SERVICE = "com.xarionawashere.adimrotam.RESTORE_SERVICE"
         const val ACTION_DISABLE_TRACKING = "com.xarionawashere.adimrotam.DISABLE_TRACKING"
         const val ACTION_START_WORKOUT = "com.xarionawashere.adimrotam.START_WORKOUT"

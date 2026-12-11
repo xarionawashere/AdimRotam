@@ -1,4 +1,4 @@
-package com.xarionawashere.adimrotam
+package com.xarionawashere.adimrotam.domain.calculation
 
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -84,3 +84,11 @@ internal fun formatDayLabel(dayKey: String): String = runCatching {
         if (it.isLowerCase()) it.titlecase(Locale.forLanguageTag("tr-TR")) else it.toString()
     }
 }.getOrDefault("—")
+
+/** Fraction of a daily step goal completed, clamped for display. */
+internal fun calculateStepProgress(steps: Int, goal: Int): Float =
+    if (goal <= 0) 0f else (steps.coerceAtLeast(0).toFloat() / goal.toFloat()).coerceIn(0f, 1f)
+
+/** Remaining steps never become negative after the goal has been reached. */
+internal fun remainingSteps(steps: Int, goal: Int): Int =
+    (goal.coerceAtLeast(0) - steps.coerceAtLeast(0)).coerceAtLeast(0)

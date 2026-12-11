@@ -1,5 +1,7 @@
 package com.xarionawashere.adimrotam
 
+import com.xarionawashere.adimrotam.domain.model.*
+import com.xarionawashere.adimrotam.domain.calculation.*
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap

@@ -1,4 +1,9 @@
-package com.xarionawashere.adimrotam
+package com.xarionawashere.adimrotam.data.local
+
+import com.xarionawashere.adimrotam.data.repository.FitnessRepository
+import com.xarionawashere.adimrotam.domain.model.*
+import com.xarionawashere.adimrotam.domain.route.*
+import com.xarionawashere.adimrotam.domain.calculation.*
 
 import android.content.ContentValues
 import android.content.Context
@@ -17,7 +22,7 @@ import android.util.Base64
  * component. Changes to the schema must be accompanied by an explicit onUpgrade migration.
  */
 internal class LocalFitnessStore(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
+    SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION), FitnessRepository {
 
     private val preferences = context.applicationContext.getSharedPreferences(
         PREFERENCES_NAME,
@@ -130,6 +135,7 @@ internal class LocalFitnessStore(context: Context) :
         }
     }
 
+    // ---- Daily steps and goal preferences ----
     fun currentDayKey(): String = LocalDate.now().toString()
 
     fun dayKeyDaysAgo(daysAgo: Long): String = LocalDate.now().minusDays(daysAgo).toString()
@@ -139,7 +145,7 @@ internal class LocalFitnessStore(context: Context) :
             .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.forLanguageTag("tr-TR")) else it.toString() }
     }.getOrDefault("—")
 
-    fun getStepsForDay(dayKey: String = currentDayKey()): Int {
+    override fun getStepsForDay(dayKey: String): Int {
         readableDatabase.rawQuery(
             "SELECT steps FROM daily_steps WHERE day_key = ? LIMIT 1",
             arrayOf(dayKey)
@@ -178,23 +184,23 @@ internal class LocalFitnessStore(context: Context) :
         }
     }
 
-    fun getLastSevenDays(): List<DailySteps> = (6L downTo 0L).map { daysAgo ->
+    override fun getLastSevenDays(): List<DailySteps> = (6L downTo 0L).map { daysAgo ->
         val key = dayKeyDaysAgo(daysAgo)
         DailySteps(dayKey = key, steps = getStepsForDay(key))
     }
 
-    fun getDailyGoal(): Int = preferences.getInt(KEY_DAILY_GOAL, DEFAULT_DAILY_GOAL)
+    override fun getDailyGoal(): Int = preferences.getInt(KEY_DAILY_GOAL, DEFAULT_DAILY_GOAL)
         .coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
 
-    fun setDailyGoal(goal: Int) {
+    override fun setDailyGoal(goal: Int) {
         preferences.edit()
             .putInt(KEY_DAILY_GOAL, goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
             .apply()
     }
 
-    fun isTrackingEnabled(): Boolean = preferences.getBoolean(KEY_TRACKING_ENABLED, false)
+    override fun isTrackingEnabled(): Boolean = preferences.getBoolean(KEY_TRACKING_ENABLED, false)
 
-    fun setTrackingEnabled(enabled: Boolean) {
+    override fun setTrackingEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_TRACKING_ENABLED, enabled).apply()
     }
 
@@ -222,6 +228,7 @@ internal class LocalFitnessStore(context: Context) :
             .apply()
     }
 
+    // ---- Workout lifecycle and GPS track points ----
     fun beginWorkout(nowMillis: Long = System.currentTimeMillis()): Long {
         val values = ContentValues().apply {
             put("started_at", nowMillis)
@@ -236,7 +243,7 @@ internal class LocalFitnessStore(context: Context) :
         return writableDatabase.insertOrThrow("workouts", null, values)
     }
 
-    fun getActiveWorkout(): WorkoutSummary? {
+    override fun getActiveWorkout(): WorkoutSummary? {
         readableDatabase.query(
             "workouts",
             null,
@@ -251,7 +258,7 @@ internal class LocalFitnessStore(context: Context) :
         }
     }
 
-    fun getRecentWorkouts(limit: Int = 50): List<WorkoutSummary> {
+    override fun getRecentWorkouts(limit: Int): List<WorkoutSummary> {
         val safeLimit = limit.coerceIn(1, 200)
         val result = mutableListOf<WorkoutSummary>()
         readableDatabase.query(
@@ -269,7 +276,7 @@ internal class LocalFitnessStore(context: Context) :
         return result
     }
 
-    fun getWorkout(id: Long): WorkoutSummary? {
+    override fun getWorkout(id: Long): WorkoutSummary? {
         readableDatabase.query(
             "workouts", null, "id = ?", arrayOf(id.toString()), null, null, null, "1"
         ).use { cursor ->
@@ -346,7 +353,7 @@ internal class LocalFitnessStore(context: Context) :
         )
     }
 
-    fun getWorkoutElapsedSeconds(workoutId: Long, nowMillis: Long = System.currentTimeMillis()): Long {
+    override fun getWorkoutElapsedSeconds(workoutId: Long, nowMillis: Long): Long {
         val workout = getWorkout(workoutId) ?: return 0L
         val activeSince = workout.activeSinceMillis
         return workout.durationSeconds + if (!workout.isPaused && activeSince != null) {
@@ -376,7 +383,7 @@ internal class LocalFitnessStore(context: Context) :
         return getWorkout(workoutId)
     }
 
-    fun getTrackPoints(workoutId: Long): List<WorkoutTrackPoint> {
+    override fun getTrackPoints(workoutId: Long): List<WorkoutTrackPoint> {
         val result = mutableListOf<WorkoutTrackPoint>()
         readableDatabase.query(
             "track_points",
@@ -406,7 +413,7 @@ internal class LocalFitnessStore(context: Context) :
     }
 
 
-    fun getAllDailySteps(): List<DailySteps> {
+    override fun getAllDailySteps(): List<DailySteps> {
         val result = mutableListOf<DailySteps>()
         readableDatabase.query("daily_steps", arrayOf("day_key", "steps"), null, null, null, null, "day_key ASC")
             .use { cursor ->
@@ -417,7 +424,8 @@ internal class LocalFitnessStore(context: Context) :
         return result
     }
 
-    fun saveFavoriteRoute(name: String, sourceWorkoutId: Long?, points: List<WorkoutTrackPoint>): Long {
+    // ---- Saved routes and heart-rate samples ----
+    override fun saveFavoriteRoute(name: String, sourceWorkoutId: Long?, points: List<WorkoutTrackPoint>): Long {
         require(points.size >= 2) { "Favori rota için en az iki GPS noktası gerekli." }
         val cleanName = name.trim().take(80).ifBlank { "Favori rota" }
         val distance = points.sumOf { it.distanceFromPreviousMeters.takeIf { d -> d.isFinite() }?.coerceAtLeast(0.0) ?: 0.0 }
@@ -452,7 +460,7 @@ internal class LocalFitnessStore(context: Context) :
         }
     }
 
-    fun getFavoriteRoutes(): List<FavoriteRoute> {
+    override fun getFavoriteRoutes(): List<FavoriteRoute> {
         val summaries = mutableListOf<FavoriteRoute>()
         readableDatabase.query(
             "favorite_routes", arrayOf("id", "name", "created_at", "distance_meters", "source_workout_id"),
@@ -473,7 +481,7 @@ internal class LocalFitnessStore(context: Context) :
         return summaries
     }
 
-    fun getFavoriteRoute(routeId: Long): FavoriteRoute? =
+    override fun getFavoriteRoute(routeId: Long): FavoriteRoute? =
         getFavoriteRoutes().firstOrNull { it.id == routeId }
 
     private fun getFavoriteRoutePoints(routeId: Long): List<WorkoutTrackPoint> {
@@ -499,11 +507,11 @@ internal class LocalFitnessStore(context: Context) :
         return result
     }
 
-    fun deleteFavoriteRoute(routeId: Long) {
+    override fun deleteFavoriteRoute(routeId: Long) {
         writableDatabase.delete("favorite_routes", "id = ?", arrayOf(routeId.toString()))
     }
 
-    fun addHeartRateSample(workoutId: Long, timestampMillis: Long, bpm: Int) {
+    override fun addHeartRateSample(workoutId: Long, timestampMillis: Long, bpm: Int) {
         if (bpm !in 30..240) return
         val workout = getWorkout(workoutId) ?: return
         if (!workout.isInProgress || workout.isPaused) return
@@ -515,7 +523,7 @@ internal class LocalFitnessStore(context: Context) :
         writableDatabase.insert("workout_samples", null, values)
     }
 
-    fun getHeartRateSamples(workoutId: Long): List<HeartRateSample> {
+    override fun getHeartRateSamples(workoutId: Long): List<HeartRateSample> {
         val result = mutableListOf<HeartRateSample>()
         readableDatabase.query(
             "workout_samples", arrayOf("timestamp", "heart_rate_bpm"), "workout_id = ?",
@@ -526,8 +534,9 @@ internal class LocalFitnessStore(context: Context) :
         return result
     }
 
-    fun isAutoWalkEnabled(): Boolean = preferences.getBoolean(KEY_AUTO_WALK, false)
-    fun setAutoWalkEnabled(enabled: Boolean) {
+    // ---- Automatic walk and voice-coach preferences ----
+    override fun isAutoWalkEnabled(): Boolean = preferences.getBoolean(KEY_AUTO_WALK, false)
+    override fun setAutoWalkEnabled(enabled: Boolean) {
         preferences.edit()
             .putBoolean(KEY_AUTO_WALK, enabled)
             .remove(KEY_AUTO_WINDOW_START)
@@ -535,11 +544,11 @@ internal class LocalFitnessStore(context: Context) :
             .apply()
     }
 
-    fun isVoiceCoachEnabled(): Boolean = preferences.getBoolean(KEY_VOICE_COACH, false)
-    fun setVoiceCoachEnabled(enabled: Boolean) { preferences.edit().putBoolean(KEY_VOICE_COACH, enabled).apply() }
+    override fun isVoiceCoachEnabled(): Boolean = preferences.getBoolean(KEY_VOICE_COACH, false)
+    override fun setVoiceCoachEnabled(enabled: Boolean) { preferences.edit().putBoolean(KEY_VOICE_COACH, enabled).apply() }
 
-    fun getProfileAge(): Int = preferences.getInt(KEY_PROFILE_AGE, 0).coerceIn(0, 110)
-    fun setProfileAge(age: Int) { preferences.edit().putInt(KEY_PROFILE_AGE, age.coerceIn(0, 110)).apply() }
+    override fun getProfileAge(): Int = preferences.getInt(KEY_PROFILE_AGE, 0).coerceIn(0, 110)
+    override fun setProfileAge(age: Int) { preferences.edit().putInt(KEY_PROFILE_AGE, age.coerceIn(0, 110)).apply() }
 
     /** Returns true once a conservative step-cadence threshold suggests a new walk. */
     fun shouldAutoStartWalk(nowMillis: Long, stepDelta: Int): Boolean {
@@ -565,7 +574,8 @@ internal class LocalFitnessStore(context: Context) :
     }
 
     /** Complete local JSON snapshot. No account IDs, network calls, or external storage paths are included. */
-    fun exportBackupJson(): String {
+    // ---- Local backup and restore ----
+    override fun exportBackupJson(): String {
         val db = readableDatabase
         val tables = listOf("daily_steps", "workouts", "track_points", "workout_samples",
             "favorite_routes", "favorite_route_points")
@@ -605,7 +615,7 @@ internal class LocalFitnessStore(context: Context) :
     }
 
     /** Replaces local data only after validating the backup envelope; the change is transactional. */
-    fun restoreBackupJson(json: String) {
+    override fun restoreBackupJson(json: String) {
         val root = JSONObject(json)
         require(root.optString("format") == "adimrotam-local-backup") { "Bu dosya AdımRotam yedeği değil." }
         require(root.optInt("schema_version") == 1) { "Yedek biçimi bu uygulama sürümüyle uyumlu değil." }

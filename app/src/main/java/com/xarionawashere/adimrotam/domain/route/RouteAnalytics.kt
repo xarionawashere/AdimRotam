@@ -1,4 +1,6 @@
-package com.xarionawashere.adimrotam
+package com.xarionawashere.adimrotam.domain.route
+
+import com.xarionawashere.adimrotam.domain.model.WorkoutTrackPoint
 
 import kotlin.math.PI
 import kotlin.math.atan2

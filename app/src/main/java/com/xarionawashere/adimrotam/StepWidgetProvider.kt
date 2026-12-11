@@ -1,5 +1,6 @@
 package com.xarionawashere.adimrotam
 
+import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName

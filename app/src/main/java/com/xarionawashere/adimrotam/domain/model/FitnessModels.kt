@@ -1,4 +1,4 @@
-package com.xarionawashere.adimrotam
+package com.xarionawashere.adimrotam.domain.model
 
 /** A day-keyed, locally stored step total. The key uses the device's local calendar date. */
 internal data class DailySteps(

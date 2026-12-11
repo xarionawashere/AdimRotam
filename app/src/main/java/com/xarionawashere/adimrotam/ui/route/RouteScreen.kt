@@ -1,5 +1,14 @@
-package com.xarionawashere.adimrotam
+package com.xarionawashere.adimrotam.ui.route
 
+import com.xarionawashere.adimrotam.GpxFileCodec
+import com.xarionawashere.adimrotam.OfflineMapRepository
+import com.xarionawashere.adimrotam.OfflineMapPackage
+import com.xarionawashere.adimrotam.OfflineMapTile
+import com.xarionawashere.adimrotam.ui.theme.*
+import com.xarionawashere.adimrotam.data.repository.FitnessRepository
+import com.xarionawashere.adimrotam.domain.model.*
+import com.xarionawashere.adimrotam.domain.calculation.*
+import com.xarionawashere.adimrotam.domain.route.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,13 +78,12 @@ import kotlin.math.tan
 
 @Composable
 internal fun RouteScreen(
-    store: LocalFitnessStore,
+    store: FitnessRepository,
     workouts: List<WorkoutSummary>,
     activeWorkout: WorkoutSummary?,
     onImportGpx: () -> Unit,
     onExportGpx: (String, List<WorkoutTrackPoint>) -> Unit,
     onImportMap: () -> Unit,
-    onEnableHeartRate: () -> Unit,
     onShareWorkout: (WorkoutSummary) -> Unit
 ) {
     val context = LocalContext.current
@@ -287,7 +295,7 @@ internal fun RouteScreen(
         }
 
         Spacer(Modifier.height(14.dp))
-        FeatureCard(title = "Nabız ve antrenman bölgeleri", subtitle = "Yalnızca cihaz gerçekten nabız sensörü sağlıyor ve kullanıcı izni veriyorsa örnek kaydedilir. Tıbbi ölçüm değildir.") {
+        FeatureCard(title = "Nabız ve antrenman bölgeleri", subtitle = "Yalnızca gerçekten ölçtüğün nabız değerini elle ekle. Donanımsal nabız sensörü bu sürümde devre dışı; tıbbi ölçüm değildir.") {
             if (heartSamples.isEmpty()) {
                 Text("Bu yürüyüşte henüz nabız örneği yok. Telefonunda uyumlu sensör olmayabilir.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
@@ -311,7 +319,6 @@ internal fun RouteScreen(
                     Text("Nabız bölgelerini hesaplamak için aşağıdan yaş aralığını ayarla.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Button(onClick = onEnableHeartRate, modifier = Modifier.fillMaxWidth()) { Text("Nabız sensörü iznini etkinleştir") }
             if (activeWorkout != null && !activeWorkout.isPaused) {
                 androidx.compose.material3.OutlinedTextField(
                     value = manualHeartRate,
