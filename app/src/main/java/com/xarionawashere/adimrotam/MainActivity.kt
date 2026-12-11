@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var store: LocalFitnessStore
     private var pendingAction: String? = null
+    private var notificationPermissionPrompted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,6 +107,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enableStepTracking() {
+        if (requestNotificationPermissionIfNeeded(StepTrackingService.ACTION_ENABLE_TRACKING)) return
+        enableStepTrackingAfterNotificationPermission()
+    }
+
+    private fun enableStepTrackingAfterNotificationPermission() {
         if (hasActivityRecognitionPermission()) {
             startTrackingService(StepTrackingService.ACTION_ENABLE_TRACKING)
             return
@@ -118,6 +124,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startWalking() {
+        if (requestNotificationPermissionIfNeeded(StepTrackingService.ACTION_START_WORKOUT)) return
+        startWalkingAfterNotificationPermission()
+    }
+
+    private fun startWalkingAfterNotificationPermission() {
         if (hasActivityRecognitionPermission()) {
             requestLocationThenStartWalk()
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -129,6 +140,26 @@ class MainActivity : ComponentActivity() {
         } else {
             requestLocationThenStartWalk()
         }
+    }
+
+    /**
+     * Android 13+ hides foreground-service notifications from the notification drawer if this
+     * permission is denied. Tracking may still run, so denial must not block the selected action.
+     */
+    private fun requestNotificationPermissionIfNeeded(action: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED ||
+            notificationPermissionPrompted
+        ) {
+            return false
+        }
+        pendingAction = action
+        requestPermissions(
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            REQUEST_NOTIFICATIONS
+        )
+        return true
     }
 
     private fun requestLocationThenStartWalk() {
@@ -158,6 +189,27 @@ class MainActivity : ComponentActivity() {
         val action = pendingAction ?: return
 
         when (requestCode) {
+            REQUEST_NOTIFICATIONS -> {
+                pendingAction = null
+                val notificationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+                notificationPermissionPrompted = !notificationGranted
+                if (!notificationGranted) {
+                    Toast.makeText(
+                        this,
+                        "Bildirim izni verilmedi. Takip çalışabilir ancak Android 13+ bildirim panelinde gösterilmeyebilir.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                when (action) {
+                    StepTrackingService.ACTION_ENABLE_TRACKING ->
+                        enableStepTrackingAfterNotificationPermission()
+                    StepTrackingService.ACTION_START_WORKOUT ->
+                        startWalkingAfterNotificationPermission()
+                }
+            }
+
             REQUEST_ACTIVITY_RECOGNITION -> {
                 pendingAction = null
                 val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
@@ -210,6 +262,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val REQUEST_ACTIVITY_RECOGNITION = 4101
         private const val REQUEST_LOCATION = 4102
+        private const val REQUEST_NOTIFICATIONS = 4103
     }
 }
 
