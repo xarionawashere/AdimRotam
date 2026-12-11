@@ -58,7 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -213,6 +215,16 @@ private val SoftWhite = Color(0xFFF4F8FF)
 private val MutedBlue = Color(0xFFA4B5CB)
 private val StepGreen = Color(0xFF55D99A)
 
+private data class DashboardSnapshot(
+    val steps: Int,
+    val goal: Int,
+    val trackingEnabled: Boolean,
+    val activeWorkout: WorkoutSummary?,
+    val recentWorkouts: List<WorkoutSummary>,
+    val week: List<DailySteps>,
+    val elapsedSeconds: Long
+)
+
 @Composable
 private fun AdimRotamApp(
     store: LocalFitnessStore,
@@ -228,19 +240,37 @@ private fun AdimRotamApp(
     var steps by remember { mutableStateOf(0) }
     var goal by remember { mutableStateOf(store.getDailyGoal()) }
     var trackingEnabled by remember { mutableStateOf(store.isTrackingEnabled()) }
-    var activeWorkout by remember { mutableStateOf(store.getActiveWorkout()) }
-    var recentWorkouts by remember { mutableStateOf(store.getRecentWorkouts(30)) }
-    var week by remember { mutableStateOf(store.getLastSevenDays()) }
+    var activeWorkout by remember { mutableStateOf<WorkoutSummary?>(null) }
+    var recentWorkouts by remember { mutableStateOf(emptyList<WorkoutSummary>()) }
+    var week by remember { mutableStateOf(emptyList<DailySteps>()) }
+    var elapsedSeconds by remember { mutableStateOf(0L) }
     var finishConfirmation by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(store) {
         while (true) {
-            steps = store.getStepsForDay()
-            goal = store.getDailyGoal()
-            trackingEnabled = store.isTrackingEnabled()
-            activeWorkout = store.getActiveWorkout()
-            recentWorkouts = store.getRecentWorkouts(30)
-            week = store.getLastSevenDays()
+            // Database reads happen away from the UI thread so sensor writes and larger histories
+            // cannot block Compose rendering or touch input.
+            val snapshot = withContext(Dispatchers.IO) {
+                val active = store.getActiveWorkout()
+                DashboardSnapshot(
+                    steps = store.getStepsForDay(),
+                    goal = store.getDailyGoal(),
+                    trackingEnabled = store.isTrackingEnabled(),
+                    activeWorkout = active,
+                    recentWorkouts = store.getRecentWorkouts(30),
+                    week = store.getLastSevenDays(),
+                    elapsedSeconds = active?.let {
+                        store.getWorkoutElapsedSeconds(it.id)
+                    } ?: 0L
+                )
+            }
+            steps = snapshot.steps
+            goal = snapshot.goal
+            trackingEnabled = snapshot.trackingEnabled
+            activeWorkout = snapshot.activeWorkout
+            recentWorkouts = snapshot.recentWorkouts
+            week = snapshot.week
+            elapsedSeconds = snapshot.elapsedSeconds
             delay(1_500L)
         }
     }
@@ -297,9 +327,7 @@ private fun AdimRotamApp(
                         activeWorkout = activeWorkout,
                         recentWorkouts = recentWorkouts.take(2),
                         week = week,
-                        elapsedSeconds = activeWorkout?.let {
-                            store.getWorkoutElapsedSeconds(it.id)
-                        } ?: 0L,
+                        elapsedSeconds = elapsedSeconds,
                         onEnableTracking = onEnableTracking,
                         onDisableTracking = onDisableTracking,
                         onStartWalk = onStartWalk,
