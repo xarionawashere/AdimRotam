@@ -101,21 +101,18 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
 
         when (event.sensor.type) {
             Sensor.TYPE_STEP_COUNTER -> {
-                val rawSteps = event.values[0].toLong().coerceAtLeast(0L)
-                val previousRaw = store.getLastRawStepCounter()
-                val previousDay = store.getLastStepCounterDay()
-
-                // The hardware counter is cumulative since reboot. A first sample or day change
-                // establishes a baseline; steps before tracking starts are not guessed.
-                if (previousRaw == null || previousDay != today || rawSteps < previousRaw) {
-                    store.saveRawStepCounter(rawSteps, today)
+                val update = calculateStepCounterUpdate(
+                    rawCount = event.values[0].toLong(),
+                    previousRawCount = store.getLastRawStepCounter(),
+                    previousDayKey = store.getLastStepCounterDay(),
+                    currentDayKey = today
+                )
+                store.saveRawStepCounter(update.rawCount, today)
+                if (update.delta > 0) {
+                    recordStepDelta(today, update.delta)
+                } else if (update.resetBaseline) {
                     broadcastDataChanged()
-                    return
                 }
-
-                val delta = (rawSteps - previousRaw).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                store.saveRawStepCounter(rawSteps, today)
-                if (delta > 0) recordStepDelta(today, delta)
             }
 
             Sensor.TYPE_STEP_DETECTOR -> {
