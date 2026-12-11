@@ -57,9 +57,12 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action ?: ACTION_ENABLE_TRACKING
+        val action = intent?.action ?: ACTION_RESTORE_SERVICE
+        val activeAtRestart = store.getActiveWorkout()
 
-        if (intent == null && !store.isTrackingEnabled() && store.getActiveWorkout() == null) {
+        if (intent == null && !store.isTrackingEnabled() &&
+            (activeAtRestart == null || activeAtRestart.isPaused)
+        ) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -85,6 +88,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
                 val active = store.getActiveWorkout()
                 if (active != null && !active.isPaused) startLocationUpdatesIfPermitted()
             }
+            ACTION_RESTORE_SERVICE -> restoreServiceState()
             ACTION_DISABLE_TRACKING -> disableStepTracking()
             ACTION_START_WORKOUT -> startOrResumeWorkout()
             ACTION_PAUSE_WORKOUT -> pauseWorkout()
@@ -236,6 +240,16 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         if (usingStepCounter || usingStepDetector) sensorManager.unregisterListener(this)
         usingStepCounter = false
         usingStepDetector = false
+    }
+
+    private fun restoreServiceState() {
+        val active = store.getActiveWorkout()
+        activeWorkoutId = active?.id ?: 0L
+        if (store.isTrackingEnabled()) ensureStepSensorsRegistered()
+        if (active != null && !active.isPaused) {
+            lastAcceptedLocation = null
+            startLocationUpdatesIfPermitted()
+        }
     }
 
     private fun startOrResumeWorkout() {
@@ -437,6 +451,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
 
     companion object {
         const val ACTION_ENABLE_TRACKING = "com.xarionawashere.adimrotam.ENABLE_TRACKING"
+        const val ACTION_RESTORE_SERVICE = "com.xarionawashere.adimrotam.RESTORE_SERVICE"
         const val ACTION_DISABLE_TRACKING = "com.xarionawashere.adimrotam.DISABLE_TRACKING"
         const val ACTION_START_WORKOUT = "com.xarionawashere.adimrotam.START_WORKOUT"
         const val ACTION_PAUSE_WORKOUT = "com.xarionawashere.adimrotam.PAUSE_WORKOUT"
