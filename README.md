@@ -40,7 +40,7 @@ Her `main` dalı güncellemesinde GitHub Actions testleri, Android lint kontrol�
 
 ## Yerel derleme
 
-JDK 17 ve Android SDK gereklidir. Android SDK'da API 37 platformu kurulu olmalıdır.
+JDK 17 ve Android SDK API 36 gereklidir. Android SDK'da API 36 platformu kurulu olmalıdır.
 
 ```bash
 ./gradlew testDebugUnitTest lintDebug assembleDebug
