@@ -9,8 +9,6 @@ import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.PI
-import kotlin.math.asinh
-import kotlin.math.atan
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.tan
@@ -176,7 +174,7 @@ internal object OfflineMapRepository {
         val x = floor((longitude.coerceIn(-180.0, 180.0) + 180.0) / 360.0 * count)
             .toInt().coerceIn(0, count - 1)
         val radians = safeLat * PI / 180.0
-        val y = floor((1.0 - asinh(tan(radians)) / PI) / 2.0 * count)
+        val y = floor((1.0 - ln(tan(radians) + 1.0 / kotlin.math.cos(radians)) / PI) / 2.0 * count)
             .toInt().coerceIn(0, count - 1)
         return x to y
     }
