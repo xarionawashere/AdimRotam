@@ -62,7 +62,7 @@ internal object OfflineMapRepository {
         } else null
     }
 
-    fun import(context: Context, uri: Uri): OfflineMapPackage {
+    fun importPackage(context: Context, uri: Uri): OfflineMapPackage {
         val resolver = context.contentResolver
         val displayName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
