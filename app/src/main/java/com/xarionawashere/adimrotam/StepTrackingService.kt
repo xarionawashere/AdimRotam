@@ -71,7 +71,11 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         updateForegroundNotification(shouldShowWorkout)
 
         when (action) {
-            ACTION_ENABLE_TRACKING -> ensureStepSensorsRegistered()
+            ACTION_ENABLE_TRACKING -> {
+                ensureStepSensorsRegistered()
+                val active = store.getActiveWorkout()
+                if (active != null && !active.isPaused) startLocationUpdatesIfPermitted()
+            }
             ACTION_DISABLE_TRACKING -> disableStepTracking()
             ACTION_START_WORKOUT -> startOrResumeWorkout()
             ACTION_PAUSE_WORKOUT -> pauseWorkout()
