@@ -22,7 +22,7 @@ class StepProgressTest {
     @Test
     fun negativeValuesAreHandledSafely() {
         assertEquals(0f, calculateStepProgress(-100, 8_000), 0.0001f)
-        assertEquals(0, remainingSteps(-100, 8_000))
+        assertEquals(8_000, remainingSteps(-100, 8_000))
     }
 
     @Test
