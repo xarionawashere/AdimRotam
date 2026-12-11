@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -91,6 +93,7 @@ internal fun RouteScreen(
     var autoWalk by remember { mutableStateOf(store.isAutoWalkEnabled()) }
     var voiceCoach by remember { mutableStateOf(store.isVoiceCoachEnabled()) }
     var profileAge by remember { mutableStateOf(store.getProfileAge()) }
+    var manualHeartRate by rememberSaveable { mutableStateOf("") }
     var showSaveDialog by remember { mutableStateOf(false) }
     var routeName by remember { mutableStateOf("") }
 
@@ -178,7 +181,7 @@ internal fun RouteScreen(
             ) { Text("Favorilere ekle") }
             FilledTonalButton(
                 onClick = { selectedWorkout?.let(onShareWorkout) },
-                enabled = selectedWorkout != null,
+                enabled = selectedWorkout != null && !selectedWorkout.isInProgress,
                 modifier = Modifier.weight(1f)
             ) { Text("Paylaşım kartı") }
         }
@@ -309,7 +312,40 @@ internal fun RouteScreen(
                 }
             }
             Button(onClick = onEnableHeartRate, modifier = Modifier.fillMaxWidth()) { Text("Nabız sensörü iznini etkinleştir") }
-            Text("Yaş: ${if (profileAge == 0) "ayarlanmadı" else profileAge}", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
+            if (activeWorkout != null && !activeWorkout.isPaused) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = manualHeartRate,
+                    onValueChange = { manualHeartRate = it.filter(Char::isDigit).take(3) },
+                    label = { Text("Manuel nabız (bpm)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        val bpm = manualHeartRate.toIntOrNull()
+                        if (bpm != null && bpm in 30..240) {
+                            val workoutId = activeWorkout.id
+                            val timestamp = System.currentTimeMillis()
+                            scope.launch(Dispatchers.IO) {
+                                store.addHeartRateSample(workoutId, timestamp, bpm)
+                                selectedFavoriteId = null
+                                selectedWorkoutId = workoutId
+                                manualHeartRate = ""
+                            }
+                        }
+                    },
+                    enabled = manualHeartRate.toIntOrNull()?.let { it in 30..240 } == true,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Manuel ölçümü kaydet") }
+            } else {
+                Text(
+                    "Manuel nabız eklemek için duraklatılmamış bir yürüyüş başlat. Nabzı gerçekten ölçüp kendin gir; uygulama değer uydurmaz.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp
+                )
+            }
+            Text("Yaş: " + if (profileAge == 0) "ayarlanmadı" else profileAge.toString(), color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             Slider(
                 value = profileAge.toFloat(),
                 onValueChange = { profileAge = it.roundToInt() },
@@ -332,7 +368,7 @@ internal fun RouteScreen(
         }
 
         Spacer(Modifier.height(14.dp))
-        FeatureCard(title = "Çevrimdışı sesli koçluk", subtitle = "Android'in yerel metin okuma motorunu kullanır; ağ üzerinden konuşma üretmez.") {
+        FeatureCard(title = "Çevrimdışı sesli koçluk", subtitle = "Yalnızca cihazda yüklü, ağ gerektirmeyen Türkçe ses varsa konuşur. Böyle bir ses yoksa sessiz kalır.") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = voiceCoach, onCheckedChange = {
                     voiceCoach = it
