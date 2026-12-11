@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
     @Deprecated("Uses the platform permission callback to keep the project dependency-light.")
     override fun onRequestPermissionsResult(
         requestCode: Int,
-        permissions: Array<out String>,
+        permissions: Array<String>,
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -907,7 +907,7 @@ private fun WeeklyActivityCard(days: List<DailySteps>, goal: Int) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = dayLabel(day.dayKey),
+                        text = formatDayLabel(day.dayKey),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         modifier = Modifier.width(38.dp)
