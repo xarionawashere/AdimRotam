@@ -4,11 +4,14 @@ on:
   push:
     branches:
       - main
+      - "design/**"
     tags:
       - "v*"
   pull_request:
     branches:
       - main
+      - "refactor/**"
+      - "design/**"
       - "refactor/**"
       - "design/**"
   workflow_dispatch:

@@ -13,6 +13,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -158,7 +165,7 @@ internal fun AdimRotamApp(
             bottomBar = {
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp
+                    tonalElevation = 3.dp
                 ) {
                     NavigationBarItem(
                         selected = selectedTab == 0,
@@ -202,7 +209,15 @@ internal fun AdimRotamApp(
                 )
                 Spacer(Modifier.height(22.dp))
 
-                when (selectedTab) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        (fadeIn(tween(360)) + slideInHorizontally(tween(360)) { it / 18 }) togetherWith
+                            (fadeOut(tween(240)) + slideOutHorizontally(tween(240)) { -it / 24 })
+                    },
+                    label = "screen-transition"
+                ) { tab ->
+                when (tab) {
                     0 -> TodayScreen(
                         steps = steps,
                         goal = goal,
@@ -251,6 +266,7 @@ internal fun AdimRotamApp(
                         onBackupExport = onBackupExport,
                         onBackupImport = onBackupImport
                     )
+                }
                 }
 
                 Spacer(Modifier.height(22.dp))

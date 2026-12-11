@@ -148,7 +148,7 @@ internal fun SettingsScreen(
             Button(
                 onClick = onTrackingToggle,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(15.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = if (trackingEnabled) {
                     ButtonDefaults.filledTonalButtonColors()
                 } else {
@@ -224,12 +224,12 @@ internal fun SettingsCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        Column(modifier = Modifier.padding(17.dp)) {
+        Column(modifier = Modifier.padding(20.dp)) {
             Text(
                 title,
                 color = MaterialTheme.colorScheme.onSurface,

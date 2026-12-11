@@ -88,17 +88,17 @@ internal fun WorkoutCard(
     val locale = LocalConfiguration.current.locales[0]
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(Brush.linearGradient(listOf(Turquoise, SkyBlue))),
                     contentAlignment = Alignment.Center
                 ) {
@@ -133,7 +133,7 @@ internal fun WorkoutCard(
                 Button(
                     onClick = onStart,
                     modifier = Modifier.fillMaxWidth().height(51.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Turquoise,
                         contentColor = NightNavy
@@ -145,12 +145,42 @@ internal fun WorkoutCard(
                 }
             } else {
                 Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    WorkoutMetric(
-                        label = "SÜRE",
-                        value = formatDuration(elapsedSeconds),
-                        modifier = Modifier.weight(1f)
+                Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f)
+                                )
+                            )
+                        ).padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        if (workout.isPaused) "YÜRÜYÜŞ DURAKLATILDI" else "CANLI YÜRÜYÜŞ",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
                     )
+                    Spacer(Modifier.height(4.dp))
+                    AnimatedMetricText(
+                        text = formatDuration(elapsedSeconds),
+                        fontSize = 42.sp,
+                        lineHeight = 48.sp,
+                        letterSpacing = (-1.5).sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        "geçen süre",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     WorkoutMetric(
                         label = "MESAFE",
                         value = formatDistance(workout.distanceMeters),
@@ -159,6 +189,11 @@ internal fun WorkoutCard(
                     WorkoutMetric(
                         label = "ADIM",
                         value = "%,d".format(locale, workout.steps),
+                        modifier = Modifier.weight(1f)
+                    )
+                    WorkoutMetric(
+                        label = "KALORİ",
+                        value = "~${workout.calories}",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -199,7 +234,7 @@ internal fun WorkoutCard(
 internal fun WorkoutMetric(label: String, value: String, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(15.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)) {
@@ -211,14 +246,8 @@ internal fun WorkoutMetric(label: String, value: String, modifier: Modifier = Mo
                 letterSpacing = 0.8.sp
             )
             Spacer(Modifier.height(6.dp))
-            Text(
-                value,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            AnimatedMetricText(text = value, color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
