@@ -397,6 +397,7 @@ private fun FeatureCard(title: String, subtitle: String, content: @Composable ()
 @Composable
 private fun MiniLineChart(values: List<Double>, modifier: Modifier = Modifier, invert: Boolean = false) {
     val finite = values.filter { it.isFinite() }
+    val chartColor = MaterialTheme.colorScheme.primary
     Canvas(
         modifier
             .clip(RoundedCornerShape(12.dp))
@@ -417,7 +418,7 @@ private fun MiniLineChart(values: List<Double>, modifier: Modifier = Modifier, i
         }
         drawPath(
             path = path,
-            color = MaterialTheme.colorScheme.primary,
+            color = chartColor,
             style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
