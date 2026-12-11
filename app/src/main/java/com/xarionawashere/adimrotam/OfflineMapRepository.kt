@@ -23,6 +23,7 @@ internal data class OfflineMapPackage(
 internal data class OfflineMapTile(
     val x: Int,
     val y: Int,
+    val zoomLevel: Int,
     val bitmap: Bitmap
 )
 
@@ -141,7 +142,14 @@ internal object OfflineMapRepository {
             SQLiteDatabase.openDatabase(packagePath, null, SQLiteDatabase.OPEN_READONLY)
         }.getOrNull() ?: return emptyList()
         db.use { database ->
-            var zoom = requestedZoom.coerceIn(1, 19)
+            val zoomRange = database.rawQuery("SELECT MIN(zoom_level), MAX(zoom_level) FROM tiles", null).use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0) && !cursor.isNull(1)) {
+                    cursor.getInt(0).coerceIn(1, 19) to cursor.getInt(1).coerceIn(1, 19)
+                } else {
+                    return emptyList()
+                }
+            }
+            var zoom = requestedZoom.coerceIn(zoomRange.first, zoomRange.second)
             var xBounds: IntRange
             var yBounds: IntRange
             while (true) {
@@ -162,7 +170,7 @@ internal object OfflineMapRepository {
                     ).use { cursor -> if (cursor.moveToFirst()) cursor.getBlob(0) else null }
                 }.getOrNull() ?: continue
                 val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
-                result += OfflineMapTile(x, y, bitmap)
+                result += OfflineMapTile(x, y, zoom, bitmap)
             }
             return result
         }
