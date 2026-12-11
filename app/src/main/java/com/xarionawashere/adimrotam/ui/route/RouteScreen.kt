@@ -36,6 +36,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -423,7 +425,7 @@ internal fun RouteScreen(
 private fun FeatureCard(title: String, subtitle: String, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(19.dp),
+        shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
     ) {
@@ -441,11 +443,14 @@ private fun FeatureCard(title: String, subtitle: String, content: @Composable ()
 private fun MiniLineChart(values: List<Double>, modifier: Modifier = Modifier, invert: Boolean = false) {
     val finite = values.filter { it.isFinite() }
     val chartColor = MaterialTheme.colorScheme.primary
+    var chartTarget by remember(values) { mutableFloatStateOf(0f) }
+    val chartProgress by animateFloatAsState(chartTarget, tween(420), label = "route-chart-reveal")
+    LaunchedEffect(values) { chartTarget = 1f }
     Canvas(
         modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
             .padding(8.dp)
     ) {
         if (finite.size < 2) return@Canvas
@@ -453,7 +458,8 @@ private fun MiniLineChart(values: List<Double>, modifier: Modifier = Modifier, i
         val high = finite.maxOrNull() ?: return@Canvas
         val range = (high - low).takeIf { it > 0.0001 } ?: 1.0
         val path = Path()
-        finite.forEachIndexed { index, value ->
+        val visibleCount = (finite.size * chartProgress).toInt().coerceIn(2, finite.size)
+        finite.take(visibleCount).forEachIndexed { index, value ->
             val x = size.width * index / (finite.size - 1).toFloat()
             val normalized = ((value - low) / range).toFloat()
             val y = size.height * (if (invert) normalized else 1f - normalized)
@@ -476,17 +482,23 @@ private fun InteractiveRouteMap(
     var tiles by remember { mutableStateOf(emptyList<OfflineMapTile>()) }
     var userZoom by remember(points.size) { mutableFloatStateOf(1f) }
     var panOffset by remember(points.size) { mutableStateOf(Offset.Zero) }
+    var routeRevealTarget by remember(points) { mutableFloatStateOf(0f) }
+    val routeReveal by animateFloatAsState(routeRevealTarget, tween(420), label = "route-line-reveal")
 
+    LaunchedEffect(points) { routeRevealTarget = 1f }
     LaunchedEffect(offlineMapPath, points) {
         tiles = withContext(Dispatchers.IO) {
             OfflineMapRepository.loadTilesForRoute(offlineMapPath, points)
         }
     }
 
+    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    val routeColor = MaterialTheme.colorScheme.primary
+    val finishColor = MaterialTheme.colorScheme.secondary
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xFFE5EAF0))
+            .clip(RoundedCornerShape(26.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Canvas(
             modifier = Modifier.fillMaxSize().pointerInput(points.size) {
@@ -496,7 +508,7 @@ private fun InteractiveRouteMap(
                 }
             }
         ) {
-            val grid = Color(0xFFCBD5DF)
+            val grid = gridColor
             val step = 36.dp.toPx()
             var x = 0f
             while (x < size.width) {
@@ -536,23 +548,24 @@ private fun InteractiveRouteMap(
                 )
             }
             val route = Path()
-            world.forEachIndexed { index, point ->
+            val visiblePointCount = (world.size * routeReveal).toInt().coerceIn(1, world.size)
+            world.take(visiblePointCount).forEachIndexed { index, point ->
                 val location = screen(point.x, point.y)
                 if (index == 0) route.moveTo(location.x, location.y) else route.lineTo(location.x, location.y)
             }
             drawPath(
                 path = route,
-                color = Color(0xFF087F8C),
+                color = routeColor,
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             world.firstOrNull()?.let { start ->
                 val p = screen(start.x, start.y)
                 drawCircle(Color.White, 8.dp.toPx(), p)
-                drawCircle(Color(0xFF087F8C), 5.dp.toPx(), p)
+                drawCircle(routeColor, 5.dp.toPx(), p)
             }
-            world.lastOrNull()?.let { finish ->
+            world.lastOrNull()?.takeIf { routeReveal >= 0.999f }?.let { finish ->
                 val p = screen(finish.x, finish.y)
-                drawCircle(Color(0xFF0B2340), 8.dp.toPx(), p)
+                drawCircle(finishColor, 8.dp.toPx(), p)
                 drawCircle(Color.White, 4.dp.toPx(), p)
             }
         }
@@ -560,15 +573,15 @@ private fun InteractiveRouteMap(
             Text(
                 "Henüz rota noktası yok",
                 modifier = Modifier.align(Alignment.Center),
-                color = Color(0xFF405169),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold
             )
         } else {
             Text(
                 if (tiles.isEmpty()) "GPS rotası · harita paketi bulunamadı" else "Parmakla taşı · yakınlaştır",
                 modifier = Modifier.align(Alignment.TopStart).padding(9.dp)
-                    .clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.9f)).padding(horizontal = 8.dp, vertical = 5.dp),
-                color = Color(0xFF243950),
+                    .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)).padding(horizontal = 8.dp, vertical = 5.dp),
+                color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 10.sp
             )
         }

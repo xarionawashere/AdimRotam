@@ -7,51 +7,55 @@
     android:clickable="true"
     android:focusable="true"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:padding="18dp">
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="ADIMROTAM"
-        android:textColor="#33D3BE"
-        android:textSize="11sp"
+        android:text="ADIMROTAM  /  GÜNLÜK RİTİM"
+        android:textColor="#63DCCB"
+        android:textSize="10sp"
+        android:letterSpacing="0.08"
         android:textStyle="bold" />
 
     <TextView
         android:id="@+id/widget_steps"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="4dp"
         android:text="0"
-        android:textColor="#FFFFFF"
-        android:textSize="30sp"
+        android:textColor="#F4F7FB"
+        android:textSize="34sp"
+        android:fontFeatureSettings="tnum"
         android:textStyle="bold" />
 
     <ProgressBar
         android:id="@+id/widget_progress_bar"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="6dp"
-        android:layout_marginTop="4dp"
+        android:layout_height="7dp"
+        android:layout_marginTop="8dp"
         android:max="100"
         android:progress="0"
-        android:progressTint="#33D3BE"
-        android:progressBackgroundTint="#3A4962" />
+        android:progressTint="#63DCCB"
+        android:progressBackgroundTint="#34475A" />
 
     <TextView
         android:id="@+id/widget_goal"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="9dp"
         android:text="Hedef: 8.000"
-        android:textColor="#B4C7DE"
+        android:textColor="#B0BDCD"
         android:textSize="12sp" />
 
     <TextView
         android:id="@+id/widget_progress"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
         android:text="0% tamamlandı"
-        android:textColor="#B4C7DE"
-        android:textSize="11sp" />
+        android:textColor="#8ABEF5"
+        android:textSize="11sp"
+        android:textStyle="bold" />
 </LinearLayout>

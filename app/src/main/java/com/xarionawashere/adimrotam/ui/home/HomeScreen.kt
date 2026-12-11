@@ -195,7 +195,7 @@ internal fun DailyGoalCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(30.dp))
+            .clip(RoundedCornerShape(28.dp))
             .background(
                 Brush.linearGradient(
                     colors = listOf(Color(0xFF113E5D), Color(0xFF092442), Color(0xFF0A1B36))
@@ -231,13 +231,13 @@ internal fun DailyGoalCard(
             }
             Spacer(Modifier.height(20.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(
+                AnimatedMetricText(
                     text = "%,d".format(locale, steps),
                     color = Color.White,
-                    fontSize = 54.sp,
-                    lineHeight = 60.sp,
+                    fontSize = 50.sp,
+                    lineHeight = 56.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-2.5).sp
+                    letterSpacing = (-2.2).sp
                 )
                 Spacer(Modifier.width(9.dp))
                 Text(
@@ -248,31 +248,26 @@ internal fun DailyGoalCard(
                 )
             }
             Spacer(Modifier.height(17.dp))
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(CircleShape),
-                color = Turquoise,
-                trackColor = Color.White.copy(alpha = 0.14f)
-            )
-            Spacer(Modifier.height(9.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Text(
-                    text = "%d%% tamamlandı".format((progress * 100).toInt()),
-                    color = Color(0xFFE1EDF8),
-                    fontSize = 12.sp
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "%,d adım kaldı".format(locale, remainingSteps(steps, goal)),
-                    color = Color(0xFFE1EDF8),
-                    fontSize = 12.sp
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    AnimatedLinearProgress(progress = progress,
+                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
+                        color = Turquoise, trackColor = Color.White.copy(alpha = 0.14f))
+                    Spacer(Modifier.height(9.dp))
+                    Text("%d%% tamamlandı".format((progress * 100).toInt()),
+                        color = Color(0xFFE1EDF8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                CircularActivityProgress(progress = progress, size = 88.dp,
+                    trackColor = Color.White.copy(alpha = 0.14f), progressColor = Turquoise, textColor = Color.White)
+            }
+            Spacer(Modifier.height(9.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("%,d adım kaldı".format(locale, remainingSteps(steps, goal)),
+                    color = Color(0xFFE1EDF8), fontSize = 12.sp)
             }
             Spacer(Modifier.height(16.dp))
             Surface(
@@ -332,10 +327,10 @@ internal fun WeeklyActivityCard(days: List<DailySteps>, goal: Int) {
     val maxValue = maxOf(goal, days.maxOfOrNull { it.steps } ?: 0, 1)
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -369,8 +364,8 @@ internal fun WeeklyActivityCard(days: List<DailySteps>, goal: Int) {
                         fontSize = 12.sp,
                         modifier = Modifier.width(38.dp)
                     )
-                    LinearProgressIndicator(
-                        progress = { (day.steps.toFloat() / maxValue).coerceIn(0f, 1f) },
+                    AnimatedLinearProgress(
+                        progress = (day.steps.toFloat() / maxValue).coerceIn(0f, 1f),
                         modifier = Modifier.weight(1f).height(7.dp).clip(CircleShape),
                         color = if (day.steps >= goal) StepGreen else MaterialTheme.colorScheme.secondary,
                         trackColor = MaterialTheme.colorScheme.surfaceVariant
@@ -425,10 +420,10 @@ internal fun SectionHeading(title: String, action: String? = null) {
 internal fun EmptyHistoryCard() {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(18.dp),
