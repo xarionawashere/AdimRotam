@@ -142,6 +142,12 @@ class MainActivity : ComponentActivity() {
             if (uri != null) {
                 performIoTask(
                     task = {
+                        check(store.getActiveWorkout() == null) {
+                            "Geri yüklemeden önce aktif yürüyüşü bitir."
+                        }
+                        check(!store.isTrackingEnabled()) {
+                            "Geri yüklemeden önce adım takibini kapat."
+                        }
                         val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                             ?: error("Yedek dosyası okunamadı.")
                         store.restoreBackupJson(json)
@@ -188,7 +194,17 @@ class MainActivity : ComponentActivity() {
                 },
                 onImportMap = { mapImportLauncher.launch(arrayOf("*/*")) },
                 onBackupExport = { backupExportLauncher.launch("adimrotam-yedek.json") },
-                onBackupImport = { backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                onBackupImport = {
+                    when {
+                        store.getActiveWorkout() != null -> Toast.makeText(
+                            this, "Geri yüklemeden önce aktif yürüyüşü bitir.", Toast.LENGTH_LONG
+                        ).show()
+                        store.isTrackingEnabled() -> Toast.makeText(
+                            this, "Geri yüklemeden önce adım takibini kapat.", Toast.LENGTH_LONG
+                        ).show()
+                        else -> backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    }
+                },
                 onEnableHeartRate = { requestHeartRatePermission() },
                 onShareWorkout = { workout ->
                     runCatching { ShareCardGenerator.share(this, workout) }
@@ -1243,8 +1259,9 @@ private fun SettingsScreen(
     onTrackingToggle: () -> Unit,
     onBackupExport: () -> Unit,
     onBackupImport: () -> Unit
-) {
+ ) {
     val locale = LocalConfiguration.current.locales[0]
+    var showRestoreConfirmation by rememberSaveable { mutableStateOf(false) }
     Column {
         Text(
             "Ayarlar",
@@ -1335,7 +1352,7 @@ private fun SettingsScreen(
                     shape = RoundedCornerShape(14.dp)
                 ) { Text("Yedeği dışa aktar") }
                 FilledTonalButton(
-                    onClick = onBackupImport,
+                    onClick = { showRestoreConfirmation = true },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp)
                 ) { Text("Yedeği geri yükle") }
@@ -1353,6 +1370,24 @@ private fun SettingsScreen(
             title = "Sensör ve konum doğruluğu",
             subtitle = "Adım sayımı cihazın donanımsal step-counter/step-detector sensörüne bağlıdır. GPS mesafesi yalnızca yeterli doğruluktaki konum örneklerinden hesaplanır; GPS kapalıysa yürüyüş süresi ve sensör izin veriyorsa adımlar kaydedilmeye devam eder."
         ) { }
+    }
+    if (showRestoreConfirmation) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showRestoreConfirmation = false },
+            title = { Text("Yedek geri yüklensin mi?") },
+            text = {
+                Text("Seçtiğin yedek mevcut yerel adımları, yürüyüşleri ve favorileri değiştirir. Geri yüklemeden önce aktif yürüyüşü bitir, adım takibini kapat ve mevcut verilerini yedekle.")
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showRestoreConfirmation = false
+                    onBackupImport()
+                }) { Text("Yedek dosyası seç") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showRestoreConfirmation = false }) { Text("İptal") }
+            }
+        )
     }
 }
 
