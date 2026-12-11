@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
                 val result = runCatching { task() }
                 runOnUiThread {
                     if (isDestroyed) return@runOnUiThread
-                    result.fold(onSuccess, onFailure)
+                    result.fold({ onSuccess() }, onFailure)
                 }
             }
         } catch (error: RejectedExecutionException) {
