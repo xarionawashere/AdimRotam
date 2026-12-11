@@ -149,7 +149,7 @@ internal fun RouteScreen(
         )
         Spacer(Modifier.height(7.dp))
         Text(
-            if (currentMap != null) "Çevrimdışı paket: \${currentMap?.name}" else
+            if (currentMap != null) "Çevrimdışı paket: ${currentMap?.name}" else
                 "Rota çizimi çevrimdışı çalışır. Sokak haritası için raster .mbtiles paketi ekle.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 11.sp
@@ -220,7 +220,7 @@ internal fun RouteScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(fav.name, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-                            Text("\${formatDistance(fav.distanceMeters)} · \${fav.points.size} nokta", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                            Text("${formatDistance(fav.distanceMeters)} · ${fav.points.size} nokta", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                         }
                         TextButton(onClick = {
                             selectedFavoriteId = fav.id
@@ -247,7 +247,7 @@ internal fun RouteScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(SimpleDateFormat("d MMM · HH:mm", Locale.forLanguageTag("tr-TR")).format(Date(workout.startedAtMillis)), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-                            Text("\${formatDistance(workout.distanceMeters)} · \${formatDuration(workout.durationSeconds)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                            Text("${formatDistance(workout.distanceMeters)} · ${formatDuration(workout.durationSeconds)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                         }
                         TextButton(onClick = {
                             selectedFavoriteId = null
@@ -265,7 +265,7 @@ internal fun RouteScreen(
             if (pace.isEmpty()) {
                 Text("Tempo grafiği için yeterli GPS örneği yok.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                Text("\${formatPace(pace.map { it.secondsPerKilometer }.average())} ortalama örnek tempo", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                Text("${formatPace(pace.map { it.secondsPerKilometer }.average())} ortalama örnek tempo", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 MiniLineChart(values = pace.map { it.secondsPerKilometer }, invert = true, modifier = Modifier.fillMaxWidth().height(120.dp))
                 Text("Her nokta yaklaşık bir GPS aralığını temsil eder; anlık yarış temposu değildir.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -278,7 +278,7 @@ internal fun RouteScreen(
                 Text("Bu rotada yeterli irtifa örneği kaydedilmedi.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 val ascent = elevation.zipWithNext().sumOf { (a, b) -> (b.altitudeMeters - a.altitudeMeters).coerceAtLeast(0.0) }
-                Text("Pozitif irtifa kazanımı yaklaşık \${ascent.roundToInt()} m", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                Text("Pozitif irtifa kazanımı yaklaşık ${ascent.roundToInt()} m", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                 MiniLineChart(values = elevation.map { it.altitudeMeters }, modifier = Modifier.fillMaxWidth().height(110.dp))
             }
         }
@@ -288,15 +288,15 @@ internal fun RouteScreen(
             if (heartSamples.isEmpty()) {
                 Text("Bu yürüyüşte henüz nabız örneği yok. Telefonunda uyumlu sensör olmayabilir.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                Text("Son ölçüm: \${heartSamples.last().bpm} bpm · \${heartSamples.size} örnek", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                Text("Son ölçüm: ${heartSamples.last().bpm} bpm · ${heartSamples.size} örnek", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                 MiniLineChart(values = heartSamples.map { it.bpm.toDouble() }, modifier = Modifier.fillMaxWidth().height(100.dp))
                 if (profileAge in 1..110) {
                     val zones = heartRateZones(heartSamples, (220 - profileAge).coerceIn(100, 240))
                     zones.forEach { zone ->
                         Column(modifier = Modifier.padding(vertical = 4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Z\${zone.zone} · \${zone.label}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                                Text("\${zone.lowerBpm}–\${zone.upperBpm} bpm · \${formatDuration(zone.durationSeconds)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Z${zone.zone} · ${zone.label}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                                Text("${zone.lowerBpm}–${zone.upperBpm} bpm · ${formatDuration(zone.durationSeconds)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             LinearProgressIndicator(
                                 progress = { (zone.durationSeconds / 600.0).toFloat().coerceIn(0f, 1f) },
@@ -309,7 +309,7 @@ internal fun RouteScreen(
                 }
             }
             Button(onClick = onEnableHeartRate, modifier = Modifier.fillMaxWidth()) { Text("Nabız sensörü iznini etkinleştir") }
-            Text("Yaş: \${if (profileAge == 0) "ayarlanmadı" else profileAge}", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
+            Text("Yaş: ${if (profileAge == 0) "ayarlanmadı" else profileAge}", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             Slider(
                 value = profileAge.toFloat(),
                 onValueChange = { profileAge = it.roundToInt() },
@@ -545,5 +545,5 @@ private fun mercatorWorldPoint(latitude: Double, longitude: Double, zoom: Int): 
 private fun formatFileSize(bytes: Long): String = when {
     bytes >= 1_073_741_824L -> "%.1f GB".format(Locale.US, bytes / 1_073_741_824.0)
     bytes >= 1_048_576L -> "%.1f MB".format(Locale.US, bytes / 1_048_576.0)
-    else -> "\${(bytes / 1_024L).coerceAtLeast(1L)} KB"
+    else -> "${(bytes / 1_024L).coerceAtLeast(1L)} KB"
 }
