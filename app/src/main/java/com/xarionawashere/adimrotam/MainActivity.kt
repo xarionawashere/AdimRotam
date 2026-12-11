@@ -74,11 +74,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         store = LocalFitnessStore(applicationContext)
 
-        if (store.isTrackingEnabled()) {
-            if (hasActivityRecognitionPermission()) {
-                startTrackingService(StepTrackingService.ACTION_ENABLE_TRACKING)
-            } else {
+        val activeWorkoutAtLaunch = store.getActiveWorkout()
+        if (store.isTrackingEnabled() && hasActivityRecognitionPermission()) {
+            startTrackingService(StepTrackingService.ACTION_ENABLE_TRACKING)
+        } else {
+            if (store.isTrackingEnabled() && !hasActivityRecognitionPermission()) {
                 store.setTrackingEnabled(false)
+            }
+            // Recover a non-paused walk after the user reopens the app, even if step counting
+            // was declined but location-based walking is still permitted.
+            if (activeWorkoutAtLaunch != null && !activeWorkoutAtLaunch.isPaused) {
+                startTrackingService(StepTrackingService.ACTION_RESTORE_SERVICE)
             }
         }
 
