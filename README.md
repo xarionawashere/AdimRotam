@@ -19,12 +19,12 @@ AdımRotam, günlük adım takibi ve yürüyüş oturumlarını tek bir sade And
 - **GPX aktarımı:** GPX dosyasını içe aktararak favori rota yapma ve yürüyüş/favori GPS izini GPX olarak dışa aktarma.
 - **Favori rotalar:** Rotaları isimlendirerek kaydetme, açma ve silme.
 - **Tempo ve irtifa analitiği:** GPS örneklerinden yaklaşık tempo grafiği, cihazın sağladığı irtifa profili ve pozitif irtifa kazanımı.
-- **İsteğe bağlı nabız ve bölgeler:** Telefon gerçek bir `TYPE_HEART_RATE` sensörü sağlarsa ve kullanıcı BODY_SENSORS izni verirse nabız örnekleri yerelde tutulur. Kullanıcı yaşını girerse yaklaşık beş nabız bölgesi hesaplanabilir. Bu tıbbi ölçüm değildir.
+- **İsteğe bağlı nabız ve bölgeler:** Telefon gerçek bir `TYPE_HEART_RATE` sensörü sağlarsa ve kullanıcı BODY_SENSORS izni verirse nabız örnekleri yerelde tutulur. Aktif yürüyüşte ölçtüğün bpm değerini elle de ekleyebilirsin. Yaşa dayalı beş nabız bölgesi yaklaşık bir kestirimdir; tıbbi ölçüm değildir.
 - **Yerel yedekleme / geri yükleme:** Günlük adımlar, yürüyüşler, GPS noktaları, favoriler ve tercihler JSON dosyasına aktarılabilir. Geri yükleme mevcut fitness kayıtlarının yerine geçer; önce ayrı bir yedek alınması önerilir. MBTiles dosyaları yedek dosyasına dahil değildir.
 - **Paylaşım kartı:** Yürüyüş mesafesi, süre, adım ve yaklaşık kalori bilgilerini içeren PNG kartı Android paylaşım menüsünden gönderilebilir.
 - **Otomatik yürüyüş algılama:** Kullanıcı açarsa ve adım takibi servisi çalışıyorsa, 2 dakika içinde en az 45 adım algılanması yürüyüş oturumunu başlatır. Bu basit eşik yanlış algılama yapabilir.
 - **Ana ekran widget'ı:** Günlük adım sayısı, hedef ve ilerleme çubuğu. Servis yeni veri yayınladığında yenilenir; sistem ayrıca periyodik widget yenilemesi yapar.
-- **Çevrimdışı sesli koçluk:** Android'in yerel metin okuma motoruyla kilometre başına sesli bildirim; ağ bağlantısı kullanılmaz.
+- **Çevrimdışı sesli koçluk:** Cihazda yüklü ve ağ gerektirmeyen Türkçe TTS sesi varsa kilometre başına sesli bildirim verir. Böyle bir ses bulunmuyorsa çevrimiçi sese düşmek yerine sessiz kalır.
 - **Açık/koyu tema:** Yüksek kontrast, büyük sayaçlar ve turkuaz/mavi vurgu renkleri.
 - **Gizlilik:** Aktivite verileri cihazda tutulur; uygulama sunucusu, kullanıcı hesabı, reklam izleyicisi veya ağ istemcisi yoktur. Android sistem yedeklemesi kapalıdır; yedekleme kullanıcı tarafından ayrı dosyaya yapılır.
 
