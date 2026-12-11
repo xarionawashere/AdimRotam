@@ -306,7 +306,8 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     }
 
     private fun unregisterStepSensors() {
-        if (usingStepCounter || usingStepDetector) sensorManager.unregisterListener(this)
+        // This listener also receives optional heart-rate samples, so always unregister it.
+        sensorManager.unregisterListener(this)
         usingStepCounter = false
         usingStepDetector = false
     }
