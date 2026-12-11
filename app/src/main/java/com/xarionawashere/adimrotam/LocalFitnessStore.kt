@@ -101,16 +101,32 @@ internal class LocalFitnessStore(context: Context) :
 
     fun addSteps(dayKey: String, delta: Int) {
         if (delta <= 0) return
-        writableDatabase.execSQL(
-            """
-            INSERT INTO daily_steps(day_key, steps, updated_at)
-            VALUES(?, ?, ?)
-            ON CONFLICT(day_key) DO UPDATE SET
-                steps = daily_steps.steps + excluded.steps,
-                updated_at = excluded.updated_at
-            """.trimIndent(),
-            arrayOf(dayKey, delta, System.currentTimeMillis())
-        )
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            val rowExists = db.rawQuery(
+                "SELECT 1 FROM daily_steps WHERE day_key = ? LIMIT 1",
+                arrayOf(dayKey)
+            ).use { cursor -> cursor.moveToFirst() }
+
+            if (rowExists) {
+                db.execSQL(
+                    "UPDATE daily_steps SET steps = steps + ?, updated_at = ? WHERE day_key = ?",
+                    arrayOf(delta, now, dayKey)
+                )
+            } else {
+                val values = ContentValues().apply {
+                    put("day_key", dayKey)
+                    put("steps", delta)
+                    put("updated_at", now)
+                }
+                db.insertOrThrow("daily_steps", null, values)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun getLastSevenDays(): List<DailySteps> = (6L downTo 0L).map { daysAgo ->
