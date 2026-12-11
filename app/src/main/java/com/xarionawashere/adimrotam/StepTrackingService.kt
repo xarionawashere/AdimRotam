@@ -1,0 +1,431 @@
+package com.xarionawashere.adimrotam
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+
+/**
+ * Listens for step and workout-location sensors after an explicit user action.
+ * All samples are written locally; activity data is never sent to a server.
+ */
+internal class StepTrackingService : Service(), SensorEventListener, LocationListener {
+
+    private lateinit var store: LocalFitnessStore
+    private lateinit var sensorManager: SensorManager
+    private lateinit var locationManager: LocationManager
+
+    private var usingStepCounter = false
+    private var usingStepDetector = false
+    private var activeWorkoutId = 0L
+    private var lastAcceptedLocation: Location? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        store = LocalFitnessStore(applicationContext)
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        createNotificationChannel()
+        activeWorkoutId = store.getActiveWorkout()?.id ?: 0L
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action ?: ACTION_ENABLE_TRACKING
+
+        if (intent == null && !store.isTrackingEnabled() && store.getActiveWorkout() == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
+        if (action == ACTION_ENABLE_TRACKING || action == ACTION_START_WORKOUT) {
+            store.setTrackingEnabled(true)
+        }
+
+        activeWorkoutId = store.getActiveWorkout()?.id ?: activeWorkoutId
+        val shouldShowWorkout = action == ACTION_START_WORKOUT ||
+            action == ACTION_PAUSE_WORKOUT ||
+            action == ACTION_RESUME_WORKOUT ||
+            activeWorkoutId > 0L
+        updateForegroundNotification(shouldShowWorkout)
+
+        when (action) {
+            ACTION_ENABLE_TRACKING -> ensureStepSensorsRegistered()
+            ACTION_DISABLE_TRACKING -> disableStepTracking()
+            ACTION_START_WORKOUT -> startOrResumeWorkout()
+            ACTION_PAUSE_WORKOUT -> pauseWorkout()
+            ACTION_RESUME_WORKOUT -> resumeWorkout()
+            ACTION_FINISH_WORKOUT -> finishWorkout()
+        }
+        broadcastDataChanged()
+        return START_STICKY
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (event.values.isEmpty()) return
+        val today = store.currentDayKey()
+
+        when (event.sensor.type) {
+            Sensor.TYPE_STEP_COUNTER -> {
+                val rawSteps = event.values[0].toLong().coerceAtLeast(0L)
+                val previousRaw = store.getLastRawStepCounter()
+                val previousDay = store.getLastStepCounterDay()
+
+                // The hardware counter is cumulative since reboot. A first sample or day change
+                // establishes a baseline; steps before tracking starts are not guessed.
+                if (previousRaw == null || previousDay != today || rawSteps < previousRaw) {
+                    store.saveRawStepCounter(rawSteps, today)
+                    broadcastDataChanged()
+                    return
+                }
+
+                val delta = (rawSteps - previousRaw).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                store.saveRawStepCounter(rawSteps, today)
+                if (delta > 0) recordStepDelta(today, delta)
+            }
+
+            Sensor.TYPE_STEP_DETECTOR -> {
+                // The detector emits one event per step and is a fallback only when the
+                // cumulative sensor is unavailable.
+                if (!usingStepCounter) recordStepDelta(today, 1)
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    override fun onLocationChanged(location: Location) {
+        if (activeWorkoutId <= 0L) return
+        val workout = store.getWorkout(activeWorkoutId) ?: return
+        if (!workout.isInProgress || workout.isPaused) return
+        if (!location.hasAccuracy() || location.accuracy > MAX_GPS_ACCURACY_METERS) return
+        if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
+
+        val previous = lastAcceptedLocation
+        if (previous == null) {
+            store.addTrackPoint(
+                activeWorkoutId,
+                WorkoutTrackPoint(
+                    timestampMillis = location.time,
+                    latitude = location.latitude,
+                    longitude = location.longitude,
+                    accuracyMeters = location.accuracy,
+                    altitudeMeters = if (location.hasAltitude()) location.altitude else null,
+                    speedMetersPerSecond = if (location.hasSpeed()) location.speed else null,
+                    distanceFromPreviousMeters = 0.0
+                )
+            )
+            lastAcceptedLocation = Location(location)
+            broadcastDataChanged()
+            return
+        }
+
+        val distance = previous.distanceTo(location).toDouble()
+        val elapsedMillis = (
+            (location.elapsedRealtimeNanos - previous.elapsedRealtimeNanos) / 1_000_000L
+        ).coerceAtLeast(0L)
+        if (!isPlausibleWalkingGpsDelta(distance, elapsedMillis)) return
+
+        store.addTrackPoint(
+            activeWorkoutId,
+            WorkoutTrackPoint(
+                timestampMillis = location.time,
+                latitude = location.latitude,
+                longitude = location.longitude,
+                accuracyMeters = location.accuracy,
+                altitudeMeters = if (location.hasAltitude()) location.altitude else null,
+                speedMetersPerSecond = if (location.hasSpeed()) location.speed else null,
+                distanceFromPreviousMeters = distance
+            )
+        )
+        lastAcceptedLocation = Location(location)
+        broadcastDataChanged()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+
+    override fun onProviderEnabled(provider: String) = Unit
+
+    override fun onProviderDisabled(provider: String) {
+        broadcastDataChanged()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        unregisterStepSensors()
+        stopLocationUpdates()
+        super.onDestroy()
+    }
+
+    private fun recordStepDelta(dayKey: String, delta: Int) {
+        store.addSteps(dayKey, delta)
+        val workout = if (activeWorkoutId > 0L) store.getWorkout(activeWorkoutId) else null
+        if (workout?.isInProgress == true && !workout.isPaused) {
+            store.addWorkoutSteps(workout.id, delta)
+        }
+        broadcastDataChanged()
+    }
+
+    private fun ensureStepSensorsRegistered() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            broadcastDataChanged()
+            return
+        }
+
+        val counter = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+        if (counter != null && !usingStepCounter) {
+            usingStepCounter = sensorManager.registerListener(
+                this,
+                counter,
+                SensorManager.SENSOR_DELAY_NORMAL
+            )
+        }
+
+        if (!usingStepCounter) {
+            val detector = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)
+            if (detector != null && !usingStepDetector) {
+                usingStepDetector = sensorManager.registerListener(
+                    this,
+                    detector,
+                    SensorManager.SENSOR_DELAY_NORMAL
+                )
+            }
+        }
+    }
+
+    private fun unregisterStepSensors() {
+        if (usingStepCounter || usingStepDetector) sensorManager.unregisterListener(this)
+        usingStepCounter = false
+        usingStepDetector = false
+    }
+
+    private fun startOrResumeWorkout() {
+        ensureStepSensorsRegistered()
+        val active = store.getActiveWorkout()
+        activeWorkoutId = if (active == null) {
+            store.beginWorkout()
+        } else {
+            if (active.isPaused) store.resumeWorkout(active.id)
+            active.id
+        }
+        lastAcceptedLocation = null
+        updateForegroundNotification(isWorkout = true)
+        startLocationUpdatesIfPermitted()
+    }
+
+    private fun pauseWorkout() {
+        if (activeWorkoutId <= 0L) return
+        store.pauseWorkout(activeWorkoutId)
+        stopLocationUpdates()
+        lastAcceptedLocation = null
+        updateForegroundNotification(isWorkout = true)
+    }
+
+    private fun resumeWorkout() {
+        if (activeWorkoutId <= 0L) activeWorkoutId = store.getActiveWorkout()?.id ?: 0L
+        if (activeWorkoutId <= 0L) return
+        store.resumeWorkout(activeWorkoutId)
+        lastAcceptedLocation = null
+        updateForegroundNotification(isWorkout = true)
+        startLocationUpdatesIfPermitted()
+    }
+
+    private fun finishWorkout() {
+        if (activeWorkoutId > 0L) store.finishWorkout(activeWorkoutId)
+        activeWorkoutId = 0L
+        lastAcceptedLocation = null
+        stopLocationUpdates()
+
+        if (store.isTrackingEnabled()) {
+            ensureStepSensorsRegistered()
+            updateForegroundNotification(isWorkout = false)
+        } else {
+            unregisterStepSensors()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun disableStepTracking() {
+        store.setTrackingEnabled(false)
+        unregisterStepSensors()
+        val active = store.getActiveWorkout()
+        if (active != null) {
+            activeWorkoutId = active.id
+            updateForegroundNotification(isWorkout = true)
+            if (!active.isPaused) startLocationUpdatesIfPermitted()
+        } else {
+            stopLocationUpdates()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun startLocationUpdatesIfPermitted() {
+        if (activeWorkoutId <= 0L) return
+        val hasFineLocation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasFineLocation) {
+            broadcastDataChanged()
+            return
+        }
+
+        try {
+            if (!locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                broadcastDataChanged()
+                return
+            }
+            locationManager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER,
+                GPS_UPDATE_INTERVAL_MILLIS,
+                0f,
+                this,
+                Looper.getMainLooper()
+            )
+        } catch (_: SecurityException) {
+            // Permission may have been revoked while the service was running.
+        } catch (_: IllegalArgumentException) {
+            // Some devices temporarily do not expose the GPS provider.
+        }
+    }
+
+    private fun stopLocationUpdates() {
+        runCatching { locationManager.removeUpdates(this) }
+    }
+
+    private fun updateForegroundNotification(isWorkout: Boolean) {
+        val notification = buildNotification(isWorkout)
+        val hasFineLocation = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            var type = if (store.isTrackingEnabled()) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
+            } else {
+                0
+            }
+            if (isWorkout && hasFineLocation) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
+            if (type == 0 && isWorkout && hasFineLocation) {
+                type = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
+            startForeground(NOTIFICATION_ID, notification, type)
+        } else if (Build.VERSION.SDK_INT >= 29 && isWorkout && hasFineLocation) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun buildNotification(isWorkout: Boolean): Notification {
+        val openAppPendingIntent = PendingIntent.getActivity(
+            this,
+            REQUEST_OPEN_APP,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("AdımRotam")
+            .setContentText(
+                if (isWorkout) "Yürüyüş kaydı sürüyor · Veriler cihazında saklanıyor"
+                else if (store.isTrackingEnabled()) "Günlük adım sayımı etkin"
+                else "Yürüyüş oturumu etkin"
+            )
+            .setContentIntent(openAppPendingIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+
+        if (isWorkout && activeWorkoutId > 0L) {
+            val workout = store.getWorkout(activeWorkoutId)
+            if (workout?.isPaused == true) {
+                builder.addAction(
+                    0, "Devam et",
+                    servicePendingIntent(ACTION_RESUME_WORKOUT, REQUEST_RESUME)
+                )
+            } else {
+                builder.addAction(
+                    0, "Duraklat",
+                    servicePendingIntent(ACTION_PAUSE_WORKOUT, REQUEST_PAUSE)
+                )
+            }
+            builder.addAction(
+                0, "Bitir",
+                servicePendingIntent(ACTION_FINISH_WORKOUT, REQUEST_FINISH)
+            )
+        }
+        return builder.build()
+    }
+
+    private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent =
+        PendingIntent.getService(
+            this,
+            requestCode,
+            Intent(this, StepTrackingService::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val channel = NotificationChannel(
+            NOTIFICATION_CHANNEL_ID,
+            "Yürüyüş ve adım takibi",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Kullanıcının başlattığı adım ve yürüyüş kaydının durumunu gösterir."
+            setShowBadge(false)
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun broadcastDataChanged() {
+        sendBroadcast(Intent(ACTION_DATA_CHANGED).setPackage(packageName))
+    }
+
+    companion object {
+        const val ACTION_ENABLE_TRACKING = "com.xarionawashere.adimrotam.ENABLE_TRACKING"
+        const val ACTION_DISABLE_TRACKING = "com.xarionawashere.adimrotam.DISABLE_TRACKING"
+        const val ACTION_START_WORKOUT = "com.xarionawashere.adimrotam.START_WORKOUT"
+        const val ACTION_PAUSE_WORKOUT = "com.xarionawashere.adimrotam.PAUSE_WORKOUT"
+        const val ACTION_RESUME_WORKOUT = "com.xarionawashere.adimrotam.RESUME_WORKOUT"
+        const val ACTION_FINISH_WORKOUT = "com.xarionawashere.adimrotam.FINISH_WORKOUT"
+        const val ACTION_DATA_CHANGED = "com.xarionawashere.adimrotam.DATA_CHANGED"
+
+        private const val NOTIFICATION_CHANNEL_ID = "adimrotam_activity_tracking"
+        private const val NOTIFICATION_ID = 7001
+        private const val GPS_UPDATE_INTERVAL_MILLIS = 2_000L
+        private const val MAX_GPS_ACCURACY_METERS = 35f
+        private const val REQUEST_OPEN_APP = 7002
+        private const val REQUEST_PAUSE = 7003
+        private const val REQUEST_RESUME = 7004
+        private const val REQUEST_FINISH = 7005
+    }
+}
