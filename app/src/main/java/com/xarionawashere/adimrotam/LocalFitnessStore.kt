@@ -7,6 +7,10 @@ import android.database.sqlite.SQLiteOpenHelper
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+import android.database.Cursor
+import android.util.Base64
 
 /**
  * All activity data lives on this device. This database deliberately has no network or cloud
@@ -70,14 +74,59 @@ internal class LocalFitnessStore(context: Context) :
         )
         db.execSQL("CREATE INDEX index_workouts_started_at ON workouts(started_at DESC)")
         db.execSQL("CREATE INDEX index_track_points_workout_time ON track_points(workout_id, timestamp)")
+        createFeatureTables(db)
+    }
+
+    private fun createFeatureTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS favorite_routes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                distance_meters REAL NOT NULL DEFAULT 0 CHECK(distance_meters >= 0),
+                source_workout_id INTEGER,
+                FOREIGN KEY(source_workout_id) REFERENCES workouts(id) ON DELETE SET NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS favorite_route_points (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                route_id INTEGER NOT NULL,
+                ordinal INTEGER NOT NULL,
+                timestamp INTEGER NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                accuracy_meters REAL NOT NULL DEFAULT 0,
+                altitude_meters REAL,
+                speed_meters_per_second REAL,
+                distance_from_previous_meters REAL NOT NULL DEFAULT 0,
+                FOREIGN KEY(route_id) REFERENCES favorite_routes(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS workout_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                workout_id INTEGER NOT NULL,
+                timestamp INTEGER NOT NULL,
+                heart_rate_bpm INTEGER NOT NULL CHECK(heart_rate_bpm BETWEEN 30 AND 240),
+                FOREIGN KEY(workout_id) REFERENCES workouts(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_favorite_points_route_order ON favorite_route_points(route_id, ordinal)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_workout_samples_time ON workout_samples(workout_id, timestamp)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Keep user data intact. Add versioned migrations here before increasing DATABASE_VERSION.
-        if (oldVersion != newVersion) {
-            throw IllegalStateException(
-                "Missing local database migration from version ${oldVersion} to ${newVersion}"
-            )
+        // Version 1 data remains intact; version 2 adds route favorites and optional heart-rate samples.
+        if (oldVersion < 2) createFeatureTables(db)
+        if (newVersion > 2) {
+            throw IllegalStateException("Missing local database migration from version $oldVersion to $newVersion")
         }
     }
 
@@ -356,6 +405,261 @@ internal class LocalFitnessStore(context: Context) :
         return result
     }
 
+
+    fun getAllDailySteps(): List<DailySteps> {
+        val result = mutableListOf<DailySteps>()
+        readableDatabase.query("daily_steps", arrayOf("day_key", "steps"), null, null, null, null, "day_key ASC")
+            .use { cursor ->
+                while (cursor.moveToNext()) {
+                    result += DailySteps(cursor.getString(0), cursor.getInt(1).coerceAtLeast(0))
+                }
+            }
+        return result
+    }
+
+    fun saveFavoriteRoute(name: String, sourceWorkoutId: Long?, points: List<WorkoutTrackPoint>): Long {
+        require(points.size >= 2) { "Favori rota için en az iki GPS noktası gerekli." }
+        val cleanName = name.trim().take(80).ifBlank { "Favori rota" }
+        val distance = points.sumOf { it.distanceFromPreviousMeters.takeIf { d -> d.isFinite() }?.coerceAtLeast(0.0) ?: 0.0 }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                put("name", cleanName)
+                put("created_at", System.currentTimeMillis())
+                put("distance_meters", distance)
+                if (sourceWorkoutId == null) putNull("source_workout_id") else put("source_workout_id", sourceWorkoutId)
+            }
+            val routeId = db.insertOrThrow("favorite_routes", null, values)
+            points.forEachIndexed { index, point ->
+                val row = ContentValues().apply {
+                    put("route_id", routeId)
+                    put("ordinal", index)
+                    put("timestamp", point.timestampMillis)
+                    put("latitude", point.latitude)
+                    put("longitude", point.longitude)
+                    put("accuracy_meters", point.accuracyMeters.coerceAtLeast(0f))
+                    point.altitudeMeters?.let { put("altitude_meters", it) }
+                    point.speedMetersPerSecond?.let { put("speed_meters_per_second", it.coerceAtLeast(0f)) }
+                    put("distance_from_previous_meters", point.distanceFromPreviousMeters.coerceAtLeast(0.0))
+                }
+                db.insertOrThrow("favorite_route_points", null, row)
+            }
+            db.setTransactionSuccessful()
+            return routeId
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun getFavoriteRoutes(): List<FavoriteRoute> {
+        val summaries = mutableListOf<FavoriteRoute>()
+        readableDatabase.query(
+            "favorite_routes", arrayOf("id", "name", "created_at", "distance_meters", "source_workout_id"),
+            null, null, null, null, "created_at DESC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(0)
+                summaries += FavoriteRoute(
+                    id = id,
+                    name = cursor.getString(1),
+                    createdAtMillis = cursor.getLong(2),
+                    distanceMeters = cursor.getDouble(3).coerceAtLeast(0.0),
+                    sourceWorkoutId = if (cursor.isNull(4)) null else cursor.getLong(4),
+                    points = getFavoriteRoutePoints(id)
+                )
+            }
+        }
+        return summaries
+    }
+
+    fun getFavoriteRoute(routeId: Long): FavoriteRoute? =
+        getFavoriteRoutes().firstOrNull { it.id == routeId }
+
+    private fun getFavoriteRoutePoints(routeId: Long): List<WorkoutTrackPoint> {
+        val result = mutableListOf<WorkoutTrackPoint>()
+        readableDatabase.query(
+            "favorite_route_points",
+            arrayOf("timestamp", "latitude", "longitude", "accuracy_meters", "altitude_meters",
+                "speed_meters_per_second", "distance_from_previous_meters"),
+            "route_id = ?", arrayOf(routeId.toString()), null, null, "ordinal ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += WorkoutTrackPoint(
+                    timestampMillis = cursor.getLong(0),
+                    latitude = cursor.getDouble(1),
+                    longitude = cursor.getDouble(2),
+                    accuracyMeters = cursor.getFloat(3),
+                    altitudeMeters = if (cursor.isNull(4)) null else cursor.getDouble(4),
+                    speedMetersPerSecond = if (cursor.isNull(5)) null else cursor.getFloat(5),
+                    distanceFromPreviousMeters = cursor.getDouble(6)
+                )
+            }
+        }
+        return result
+    }
+
+    fun deleteFavoriteRoute(routeId: Long) {
+        writableDatabase.delete("favorite_routes", "id = ?", arrayOf(routeId.toString()))
+    }
+
+    fun addHeartRateSample(workoutId: Long, timestampMillis: Long, bpm: Int) {
+        if (bpm !in 30..240) return
+        val workout = getWorkout(workoutId) ?: return
+        if (!workout.isInProgress || workout.isPaused) return
+        val values = ContentValues().apply {
+            put("workout_id", workoutId)
+            put("timestamp", timestampMillis)
+            put("heart_rate_bpm", bpm)
+        }
+        writableDatabase.insert("workout_samples", null, values)
+    }
+
+    fun getHeartRateSamples(workoutId: Long): List<HeartRateSample> {
+        val result = mutableListOf<HeartRateSample>()
+        readableDatabase.query(
+            "workout_samples", arrayOf("timestamp", "heart_rate_bpm"), "workout_id = ?",
+            arrayOf(workoutId.toString()), null, null, "timestamp ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) result += HeartRateSample(cursor.getLong(0), cursor.getInt(1))
+        }
+        return result
+    }
+
+    fun isAutoWalkEnabled(): Boolean = preferences.getBoolean(KEY_AUTO_WALK, false)
+    fun setAutoWalkEnabled(enabled: Boolean) {
+        preferences.edit()
+            .putBoolean(KEY_AUTO_WALK, enabled)
+            .remove(KEY_AUTO_WINDOW_START)
+            .remove(KEY_AUTO_WINDOW_STEPS)
+            .apply()
+    }
+
+    fun isVoiceCoachEnabled(): Boolean = preferences.getBoolean(KEY_VOICE_COACH, false)
+    fun setVoiceCoachEnabled(enabled: Boolean) { preferences.edit().putBoolean(KEY_VOICE_COACH, enabled).apply() }
+
+    fun getProfileAge(): Int = preferences.getInt(KEY_PROFILE_AGE, 0).coerceIn(0, 110)
+    fun setProfileAge(age: Int) { preferences.edit().putInt(KEY_PROFILE_AGE, age.coerceIn(0, 110)).apply() }
+
+    /** Returns true once a conservative step-cadence threshold suggests a new walk. */
+    fun shouldAutoStartWalk(nowMillis: Long, stepDelta: Int): Boolean {
+        if (!isAutoWalkEnabled() || stepDelta <= 0) return false
+        val lastAutoStart = preferences.getLong(KEY_LAST_AUTO_START, 0L)
+        if (nowMillis - lastAutoStart < AUTO_WALK_COOLDOWN_MILLIS) return false
+        val oldStart = preferences.getLong(KEY_AUTO_WINDOW_START, 0L)
+        val oldCount = preferences.getInt(KEY_AUTO_WINDOW_STEPS, 0)
+        val validWindow = oldStart > 0L && nowMillis >= oldStart &&
+            nowMillis - oldStart <= AUTO_WALK_WINDOW_MILLIS
+        val start = if (validWindow) oldStart else nowMillis
+        val count = (if (validWindow) oldCount else 0) + stepDelta
+        if (count >= AUTO_WALK_MIN_STEPS) {
+            preferences.edit()
+                .putLong(KEY_LAST_AUTO_START, nowMillis)
+                .putLong(KEY_AUTO_WINDOW_START, 0L)
+                .putInt(KEY_AUTO_WINDOW_STEPS, 0)
+                .apply()
+            return true
+        }
+        preferences.edit().putLong(KEY_AUTO_WINDOW_START, start).putInt(KEY_AUTO_WINDOW_STEPS, count).apply()
+        return false
+    }
+
+    /** Complete local JSON snapshot. No account IDs, network calls, or external storage paths are included. */
+    fun exportBackupJson(): String {
+        val db = readableDatabase
+        val tables = listOf("daily_steps", "workouts", "track_points", "workout_samples",
+            "favorite_routes", "favorite_route_points")
+        val tableData = JSONObject()
+        tables.forEach { table ->
+            val rows = JSONArray()
+            db.rawQuery("SELECT * FROM $table", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val row = JSONObject()
+                    for (index in 0 until cursor.columnCount) {
+                        val name = cursor.getColumnName(index)
+                        when (cursor.getType(index)) {
+                            Cursor.FIELD_TYPE_NULL -> row.put(name, JSONObject.NULL)
+                            Cursor.FIELD_TYPE_INTEGER -> row.put(name, cursor.getLong(index))
+                            Cursor.FIELD_TYPE_FLOAT -> row.put(name, cursor.getDouble(index))
+                            Cursor.FIELD_TYPE_BLOB -> row.put(name, Base64.encodeToString(cursor.getBlob(index), Base64.NO_WRAP))
+                            else -> row.put(name, cursor.getString(index))
+                        }
+                    }
+                    rows.put(row)
+                }
+            }
+            tableData.put(table, rows)
+        }
+        val settings = JSONObject()
+            .put(KEY_DAILY_GOAL, getDailyGoal())
+            .put(KEY_AUTO_WALK, isAutoWalkEnabled())
+            .put(KEY_VOICE_COACH, isVoiceCoachEnabled())
+            .put(KEY_PROFILE_AGE, getProfileAge())
+        return JSONObject()
+            .put("format", "adimrotam-local-backup")
+            .put("schema_version", 1)
+            .put("exported_at", System.currentTimeMillis())
+            .put("tables", tableData)
+            .put("settings", settings)
+            .toString(2)
+    }
+
+    /** Replaces local data only after validating the backup envelope; the change is transactional. */
+    fun restoreBackupJson(json: String) {
+        val root = JSONObject(json)
+        require(root.optString("format") == "adimrotam-local-backup") { "Bu dosya AdımRotam yedeği değil." }
+        require(root.optInt("schema_version") == 1) { "Yedek biçimi bu uygulama sürümüyle uyumlu değil." }
+        val tables = root.getJSONObject("tables")
+        val requiredTables = listOf("daily_steps", "workouts", "track_points", "workout_samples",
+            "favorite_routes", "favorite_route_points")
+        requiredTables.forEach { require(tables.optJSONArray(it) != null) { "Yedekte $it tablosu eksik." } }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            listOf("favorite_route_points", "favorite_routes", "workout_samples", "track_points", "workouts", "daily_steps")
+                .forEach { db.delete(it, null, null) }
+            listOf("daily_steps", "workouts", "track_points", "workout_samples", "favorite_routes", "favorite_route_points")
+                .forEach { table -> insertJsonRows(db, table, tables.getJSONArray(table)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        val settings = root.optJSONObject("settings") ?: JSONObject()
+        preferences.edit()
+            .putInt(KEY_DAILY_GOAL, settings.optInt(KEY_DAILY_GOAL, DEFAULT_DAILY_GOAL).coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
+            .putBoolean(KEY_AUTO_WALK, settings.optBoolean(KEY_AUTO_WALK, false))
+            .putBoolean(KEY_VOICE_COACH, settings.optBoolean(KEY_VOICE_COACH, false))
+            .putInt(KEY_PROFILE_AGE, settings.optInt(KEY_PROFILE_AGE, 0).coerceIn(0, 110))
+            .remove(KEY_LAST_RAW_STEPS)
+            .remove(KEY_LAST_RAW_DAY)
+            .apply()
+        setTrackingEnabled(false)
+    }
+
+    private fun insertJsonRows(db: SQLiteDatabase, table: String, rows: JSONArray) {
+        for (index in 0 until rows.length()) {
+            val jsonRow = rows.getJSONObject(index)
+            val values = ContentValues()
+            val keys = jsonRow.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (jsonRow.isNull(key)) {
+                    values.putNull(key)
+                } else {
+                    when (val value = jsonRow.get(key)) {
+                        is Boolean -> values.put(key, if (value) 1 else 0)
+                        is Int -> values.put(key, value)
+                        is Long -> values.put(key, value)
+                        is Double -> values.put(key, value)
+                        is String -> values.put(key, value)
+                        else -> values.put(key, value.toString())
+                    }
+                }
+            }
+            db.insertOrThrow(table, null, values)
+        }
+    }
+
     private fun android.database.Cursor.toWorkoutSummary(): WorkoutSummary = WorkoutSummary(
         id = getLong(getColumnIndexOrThrow("id")),
         startedAtMillis = getLong(getColumnIndexOrThrow("started_at")),
@@ -374,12 +678,21 @@ internal class LocalFitnessStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "adimrotam_local.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         private const val PREFERENCES_NAME = "adimrotam_preferences"
         private const val KEY_DAILY_GOAL = "daily_step_goal"
         private const val KEY_TRACKING_ENABLED = "tracking_enabled"
         private const val KEY_LAST_RAW_STEPS = "last_raw_step_counter"
         private const val KEY_LAST_RAW_DAY = "last_raw_step_day"
+        private const val KEY_AUTO_WALK = "auto_walk_enabled"
+        private const val KEY_VOICE_COACH = "voice_coach_enabled"
+        private const val KEY_PROFILE_AGE = "profile_age"
+        private const val KEY_AUTO_WINDOW_START = "auto_walk_window_start"
+        private const val KEY_AUTO_WINDOW_STEPS = "auto_walk_window_steps"
+        private const val KEY_LAST_AUTO_START = "auto_walk_last_start"
+        private const val AUTO_WALK_MIN_STEPS = 45
+        private const val AUTO_WALK_WINDOW_MILLIS = 120_000L
+        private const val AUTO_WALK_COOLDOWN_MILLIS = 1_800_000L
         const val DEFAULT_DAILY_GOAL = 8_000
         const val MIN_DAILY_GOAL = 1_000
         const val MAX_DAILY_GOAL = 60_000
