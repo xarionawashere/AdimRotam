@@ -55,8 +55,12 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             return START_NOT_STICKY
         }
 
-        if (action == ACTION_ENABLE_TRACKING || action == ACTION_START_WORKOUT) {
+        if (action == ACTION_ENABLE_TRACKING) {
             store.setTrackingEnabled(true)
+        }
+        if (action == ACTION_START_WORKOUT) {
+            // A GPS-only walk is allowed when activity recognition permission is denied.
+            store.setTrackingEnabled(hasActivityRecognitionPermission())
         }
 
         activeWorkoutId = store.getActiveWorkout()?.id ?: activeWorkoutId
@@ -270,6 +274,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
 
     private fun disableStepTracking() {
         store.setTrackingEnabled(false)
+        store.clearRawStepCounterBaseline()
         unregisterStepSensors()
         val active = store.getActiveWorkout()
         if (active != null) {
@@ -321,7 +326,8 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             PackageManager.PERMISSION_GRANTED
 
         if (Build.VERSION.SDK_INT >= 34) {
-            var type = if (store.isTrackingEnabled()) {
+            // Android 14+ validates each foreground-service type against its permission.
+            var type = if (hasActivityRecognitionPermission()) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
             } else {
                 0
@@ -329,10 +335,11 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             if (isWorkout && hasFineLocation) {
                 type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             }
-            if (type == 0 && isWorkout && hasFineLocation) {
-                type = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            if (type != 0) {
+                startForeground(NOTIFICATION_ID, notification, type)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
             }
-            startForeground(NOTIFICATION_ID, notification, type)
         } else if (Build.VERSION.SDK_INT >= 29 && isWorkout && hasFineLocation) {
             startForeground(
                 NOTIFICATION_ID,
@@ -392,6 +399,11 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             Intent(this, StepTrackingService::class.java).setAction(action),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+    private fun hasActivityRecognitionPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) ==
+            PackageManager.PERMISSION_GRANTED
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
