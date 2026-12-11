@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -76,6 +77,74 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         store = LocalFitnessStore(applicationContext)
 
+        var pendingGpxExportName = "AdimRotam-rota"
+        var pendingGpxExportPoints = emptyList<WorkoutTrackPoint>()
+        val gpxImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                runCatching {
+                    val points = contentResolver.openInputStream(uri)?.use { GpxFileCodec.read(it) }
+                        ?: error("GPX dosyası okunamadı.")
+                    val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
+                        ?.take(80)?.ifBlank { "İçe aktarılan rota" } ?: "İçe aktarılan rota"
+                    store.saveFavoriteRoute(name, null, points)
+                }.onSuccess {
+                    Toast.makeText(this, "GPX rotası favorilere eklendi.", Toast.LENGTH_LONG).show()
+                }.onFailure {
+                    Toast.makeText(this, it.message ?: "GPX dosyası içe aktarılamadı.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        val gpxExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/gpx+xml")) { uri ->
+            if (uri != null) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { GpxFileCodec.write(it, pendingGpxExportName, pendingGpxExportPoints) }
+                        ?: error("GPX dosyası oluşturulamadı.")
+                }.onSuccess {
+                    Toast.makeText(this, "GPX dosyası kaydedildi.", Toast.LENGTH_LONG).show()
+                }.onFailure {
+                    Toast.makeText(this, it.message ?: "GPX dosyası dışa aktarılamadı.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        val mapImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                runCatching { OfflineMapRepository.import(this, uri) }
+                    .onSuccess {
+                        Toast.makeText(this, "Çevrimdışı harita paketi eklendi.", Toast.LENGTH_LONG).show()
+                    }
+                    .onFailure {
+                        Toast.makeText(this, it.message ?: "Harita paketi içe aktarılamadı.", Toast.LENGTH_LONG).show()
+                    }
+            }
+        }
+        val backupExportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                        it.write(store.exportBackupJson())
+                    } ?: error("Yedek dosyası oluşturulamadı.")
+                }.onSuccess {
+                    Toast.makeText(this, "Yerel yedek dosyası kaydedildi.", Toast.LENGTH_LONG).show()
+                }.onFailure {
+                    Toast.makeText(this, it.message ?: "Yedek dışa aktarılamadı.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        val backupImportLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                runCatching {
+                    val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: error("Yedek dosyası okunamadı.")
+                    store.restoreBackupJson(json)
+                }.onSuccess {
+                    StepWidgetProvider.refreshAll(this)
+                    Toast.makeText(this, "Yedek geri yüklendi. Mevcut yerel verilerin yerine geçti.", Toast.LENGTH_LONG).show()
+                }.onFailure {
+                    Toast.makeText(this, it.message ?: "Yedek geri yüklenemedi.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
         val activeWorkoutAtLaunch = store.getActiveWorkout()
         if (store.isTrackingEnabled() && hasActivityRecognitionPermission()) {
             startTrackingService(StepTrackingService.ACTION_ENABLE_TRACKING)
@@ -101,7 +170,22 @@ class MainActivity : ComponentActivity() {
                 onStartWalk = { startWalking() },
                 onPauseWalk = { sendServiceAction(StepTrackingService.ACTION_PAUSE_WORKOUT) },
                 onResumeWalk = { sendServiceAction(StepTrackingService.ACTION_RESUME_WORKOUT) },
-                onFinishWalk = { sendServiceAction(StepTrackingService.ACTION_FINISH_WORKOUT) }
+                onFinishWalk = { sendServiceAction(StepTrackingService.ACTION_FINISH_WORKOUT) },
+                onImportGpx = { gpxImportLauncher.launch(arrayOf("application/gpx+xml", "application/xml", "text/xml", "*/*")) },
+                onExportGpx = { name, points ->
+                    pendingGpxExportName = name
+                    pendingGpxExportPoints = points.toList()
+                    val safeName = name.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60).ifBlank { "AdimRotam-rota" }
+                    gpxExportLauncher.launch("$safeName.gpx")
+                },
+                onImportMap = { mapImportLauncher.launch(arrayOf("*/*")) },
+                onBackupExport = { backupExportLauncher.launch("adimrotam-yedek.json") },
+                onBackupImport = { backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                onEnableHeartRate = { requestHeartRatePermission() },
+                onShareWorkout = { workout ->
+                    runCatching { ShareCardGenerator.share(this, workout) }
+                        .onFailure { Toast.makeText(this, it.message ?: "Paylaşım kartı oluşturulamadı.", Toast.LENGTH_LONG).show() }
+                }
             )
         }
     }
@@ -243,7 +327,25 @@ class MainActivity : ComponentActivity() {
                     ).show()
                 }
             }
+
+            REQUEST_HEART_RATE -> {
+                pendingAction = null
+                if (checkSelfPermission(Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED) {
+                    startTrackingService(StepTrackingService.ACTION_ENABLE_HEART_RATE)
+                } else {
+                    Toast.makeText(this, "Nabız sensörü izni verilmedi.", Toast.LENGTH_LONG).show()
+                }
+            }
         }
+    }
+
+    private fun requestHeartRatePermission() {
+        if (checkSelfPermission(Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED) {
+            startTrackingService(StepTrackingService.ACTION_ENABLE_HEART_RATE)
+            return
+        }
+        pendingAction = StepTrackingService.ACTION_ENABLE_HEART_RATE
+        requestPermissions(arrayOf(Manifest.permission.BODY_SENSORS), REQUEST_HEART_RATE)
     }
 
     private fun hasActivityRecognitionPermission(): Boolean =
@@ -263,6 +365,7 @@ class MainActivity : ComponentActivity() {
         private const val REQUEST_ACTIVITY_RECOGNITION = 4101
         private const val REQUEST_LOCATION = 4102
         private const val REQUEST_NOTIFICATIONS = 4103
+        private const val REQUEST_HEART_RATE = 4104
     }
 }
 
@@ -293,7 +396,14 @@ private fun AdimRotamApp(
     onStartWalk: () -> Unit,
     onPauseWalk: () -> Unit,
     onResumeWalk: () -> Unit,
-    onFinishWalk: () -> Unit
+    onFinishWalk: () -> Unit,
+    onImportGpx: () -> Unit,
+    onExportGpx: (String, List<WorkoutTrackPoint>) -> Unit,
+    onImportMap: () -> Unit,
+    onBackupExport: () -> Unit,
+    onBackupImport: () -> Unit,
+    onEnableHeartRate: () -> Unit,
+    onShareWorkout: (WorkoutSummary) -> Unit
 ) {
     var darkTheme by rememberSaveable { mutableStateOf(true) }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
@@ -358,6 +468,12 @@ private fun AdimRotamApp(
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
+                        icon = { Text("⌖", fontSize = 21.sp) },
+                        label = { Text("Rota") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
                         icon = { Text("⚙", fontSize = 20.sp) },
                         label = { Text("Ayarlar") }
                     )
@@ -402,6 +518,17 @@ private fun AdimRotamApp(
                         onStartWalk = onStartWalk
                     )
 
+                    2 -> RouteScreen(
+                        store = store,
+                        workouts = recentWorkouts,
+                        activeWorkout = activeWorkout,
+                        onImportGpx = onImportGpx,
+                        onExportGpx = onExportGpx,
+                        onImportMap = onImportMap,
+                        onEnableHeartRate = onEnableHeartRate,
+                        onShareWorkout = onShareWorkout
+                    )
+
                     else -> SettingsScreen(
                         goal = goal,
                         trackingEnabled = trackingEnabled,
@@ -411,7 +538,9 @@ private fun AdimRotamApp(
                         },
                         onTrackingToggle = {
                             if (trackingEnabled) onDisableTracking() else onEnableTracking()
-                        }
+                        },
+                        onBackupExport = onBackupExport,
+                        onBackupImport = onBackupImport
                     )
                 }
 
@@ -1053,7 +1182,9 @@ private fun SettingsScreen(
     goal: Int,
     trackingEnabled: Boolean,
     onGoalChange: (Int) -> Unit,
-    onTrackingToggle: () -> Unit
+    onTrackingToggle: () -> Unit,
+    onBackupExport: () -> Unit,
+    onBackupImport: () -> Unit
 ) {
     val locale = LocalConfiguration.current.locales[0]
     Column {
@@ -1131,6 +1262,25 @@ private fun SettingsScreen(
                     if (trackingEnabled) "Adım takibini durdur" else "Adım takibini etkinleştir",
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        SettingsCard(
+            title = "Yerel yedekleme ve geri yükleme",
+            subtitle = "Yürüyüşleri, günlük adımları, favori rotaları ve tercihleri tek bir JSON dosyasına dışa aktar. Geri yükleme mevcut yerel kayıtların yerine geçer."
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = onBackupExport,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("Yedeği dışa aktar") }
+                FilledTonalButton(
+                    onClick = onBackupImport,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("Yedeği geri yükle") }
             }
         }
 
