@@ -10,47 +10,45 @@ AdımRotam, günlük adım takibi ve yürüyüş oturumlarını tek bir sade And
 
 ## Mevcut uygulama özellikleri
 
-- **Gerçek adım sensörü entegrasyonu:** Cihazda varsa Android `TYPE_STEP_COUNTER`, yoksa `TYPE_STEP_DETECTOR` üzerinden sayım. Donanım ve Android izinleri cihazdan cihaza değişir.
-- **Arka plan takibi:** Kullanıcı açıkça etkinleştirdiğinde ön plan hizmeti ve devam eden bildirim kullanılır. Takip kapatıldığında sensör dinleyicisi durur; kapalı dönemdeki adımlar daha sonra geriye dönük eklenmez.
-- **Günlük hedef:** Başlangıç hedefi 8.000 adımdır. Hedef ayarlardan 500 adımlık artışlarla 1.000–60.000 aralığında değiştirilebilir.
-- **Yürüyüş oturumu:** Başlat, duraklat, devam et ve bitir. Aktif süre, yürüyüş sırasında sensörün algıladığı adımlar ve kabul edilen GPS noktaları kaydedilir.
-- **GPS rota örnekleri:** Yeterli doğrulukta konumlar yerel veritabanına kaydedilir. Düşük doğruluklu veya yürüme için gerçekçi olmayan GPS sıçramaları mesafe hesabına katılmaz.
-- **Yerel geçmiş:** Tamamlanmış yürüyüşler tarih, süre, adım, yaklaşık kalori ve hesaplanabilen mesafe ile gösterilir.
-- **Son 7 gün özeti:** Yerel günlük adım kayıtlarını ve hedef ilerlemesini gösterir.
-- **Açık/koyu tema:** Büyük sayaçlar, yüksek kontrastlı metinler, yuvarlatılmış kartlar ve turkuaz/mavi vurgu renkleri.
-- **Gizlilik:** Adımlar, oturumlar ve GPS noktaları cihazdaki SQLite veritabanında; günlük hedef ve hizmet durumu uygulama tercihlerinde saklanır. Android uygulama yedeklemesi kapatılmıştır.
+- **Gerçek adım sensörü entegrasyonu:** Cihazda varsa Android `TYPE_STEP_COUNTER`, yoksa `TYPE_STEP_DETECTOR` üzerinden sayım. Donanım ve Android izinleri cihaza göre değişir.
+- **Arka plan takibi:** Kullanıcı açıkça etkinleştirdiğinde ön plan hizmeti ve devam eden bildirim kullanılır. Takip kapatıldığında sensör dinleyicisi durur.
+- **Günlük hedef ve geçmiş:** Günlük adım hedefi, son 7 gün özeti ve yerel yürüyüş geçmişi.
+- **Gelişim istatistikleri:** 7, 30 ve 90 günlük adım grafikleri; günlük ortalama, hedefe ulaşılan gün oranı, seçili dönemdeki yürüyüş mesafesi/süresi/yaklaşık kalorisi ve tüm zamanların kişisel adım rekoru.
+- **Yürüyüş takibi:** Başlatma, duraklatma, devam ettirme ve bitirme; süre, adım, GPS noktası ve yaklaşık kalori özeti.
+- **Etkileşimli rota görünümü:** Yerel GPS izini taşıma/yakınlaştırma, rota başlangıç/bitiş işaretleri ve Track Back için ters yönde gösterme.
+- **Çevrimdışı harita paketleri:** Kullanıcının seçtiği raster MBTiles paketi uygulamanın özel alanına kopyalanır ve rota çevrimdışı gösterilebilir. Uygulama harita indirmez; paket kullanıcı tarafından sağlanmalıdır.
+- **GPX aktarımı:** GPX dosyasını içe aktararak favori rota yapma ve yürüyüş/favori GPS izini GPX olarak dışa aktarma.
+- **Favori rotalar:** Rotaları isimlendirerek kaydetme, açma ve silme.
+- **Tempo ve irtifa analitiği:** GPS örneklerinden yaklaşık tempo grafiği, cihazın sağladığı irtifa profili ve pozitif irtifa kazanımı.
+- **İsteğe bağlı nabız ve bölgeler:** Telefon gerçek bir `TYPE_HEART_RATE` sensörü sağlarsa ve kullanıcı BODY_SENSORS izni verirse nabız örnekleri yerelde tutulur. Aktif yürüyüşte ölçtüğün bpm değerini elle de ekleyebilirsin. Yaşa dayalı beş nabız bölgesi yaklaşık bir kestirimdir; tıbbi ölçüm değildir.
+- **Yerel yedekleme / geri yükleme:** Günlük adımlar, yürüyüşler, GPS noktaları, favoriler ve tercihler JSON dosyasına aktarılabilir. Geri yükleme mevcut fitness kayıtlarının yerine geçer; önce ayrı bir yedek alınması önerilir. MBTiles dosyaları yedek dosyasına dahil değildir.
+- **Paylaşım kartı:** Yürüyüş mesafesi, süre, adım ve yaklaşık kalori bilgilerini içeren PNG kartı Android paylaşım menüsünden gönderilebilir.
+- **Otomatik yürüyüş algılama:** Kullanıcı açarsa ve adım takibi servisi çalışıyorsa, 2 dakika içinde en az 45 adım algılanması yürüyüş oturumunu başlatır. Bu basit eşik yanlış algılama yapabilir.
+- **Ana ekran widget'ı:** Günlük adım sayısı, hedef ve ilerleme çubuğu. Servis yeni veri yayınladığında yenilenir; sistem ayrıca periyodik widget yenilemesi yapar.
+- **Çevrimdışı sesli koçluk:** Cihazda yüklü ve ağ gerektirmeyen Türkçe TTS sesi varsa kilometre başına sesli bildirim verir. Böyle bir ses bulunmuyorsa çevrimiçi sese düşmek yerine sessiz kalır.
+- **Açık/koyu tema:** Yüksek kontrast, büyük sayaçlar ve turkuaz/mavi vurgu renkleri.
+- **Gizlilik:** Aktivite verileri cihazda tutulur; uygulama sunucusu, kullanıcı hesabı, reklam izleyicisi veya ağ istemcisi yoktur. Android sistem yedeklemesi kapalıdır; yedekleme kullanıcı tarafından ayrı dosyaya yapılır.
 
-### Sensör davranışı hakkında önemli notlar
+### Özellik sınırları
 
-- Donanım adım sayacı, sayım etkinleştirilmeden önce atılmış adımları güvenilir şekilde geriye dönük dağıtamaz. İlk sensör örneği referans alınır.
-- Adım sayımı Android'in fiziksel aktivite iznine ve cihazda desteklenen donanıma bağlıdır.
-- GPS izni verilmezse veya GPS sinyali alınamazsa yürüyüş oturumu süre/adım açısından devam edebilir; rota ve mesafe eksik ya da sıfır kalabilir.
-- Kalori değeri şu an adım sayısına dayalı **yaklaşık** bir göstergedir; kişisel sağlık ölçümü değildir.
-- Devam eden bildirim, takip hizmetinin açık olduğunu belirtir. Pil tasarrufu ve üreticiye özel arka plan kısıtlamaları cihaz davranışını etkileyebilir.
-
-## Henüz uygulanmayan özellikler
-
-Aşağıdaki başlıklar hedef kapsam içindedir ancak bu sürümde tamamlanmış özellik olarak sunulmaz:
-
-- Çevrimdışı harita paketi, etkileşimli rota haritası ve ters rota (Track Back)
-- GPX içe/dışa aktarma, favori rotalar ve ayrıntılı tempo grafikleri
-- Bluetooth üzerinden Galaxy Watch/Ring veya diğer aksesuarlarla cihaz-özel veri alışverişi
-- Nabız/SpO₂, nabız bölgeleri, irtifa profili ve gelişmiş egzersiz analitiği
-- Dosyadan yerel yedekleme/geri yükleme ve paylaşım kartı
-- Otomatik yürüyüş algılama, widget'lar ve çevrimdışı sesli koçluk
-
-Özellikle saat/yüzük bağlantısı, genel Bluetooth taramasıyla otomatik olarak tüm üreticilerden sağlık verisi okuyamaz; desteklenen protokol veya üretici SDK'sı ve cihaz izinleri gerekir. Bu özellikler doğrulanmadan varmış gibi gösterilmez.
+- **Akıllı saat/yüzük bağlantısı bu sürüm kapsamına dahil değildir.**
+- Track Back şu anda kaydedilmiş GPS izini ters yönde görüntüler; adım adım navigasyon ve sesli dönüş talimatı değildir.
+- Çevrimdışı harita için raster MBTiles dosyası gerekir. Vektör/PBF MBTiles işlenmez ve uygulama internetten harita indirmez. Kullanılan harita paketinin lisans ve atıf koşullarına uymak kullanıcı sorumluluğundadır.
+- Nabız verisi desteklenen fiziksel sensör ve izin yoksa bulunmayacaktır; saatten veri alınmaz.
+- GPS örnekleri seyrek veya hatalıysa tempo, mesafe ve irtifa grafikleri de eksik olabilir.
 
 ## Teknoloji ve mimari
 
 - Kotlin ve Jetpack Compose / Material 3
 - Android SDK API 36, minimum Android API 26
-- Android `SensorManager`, `LocationManager` ve devam eden bildirim kullanan `StepTrackingService`
-- `SQLiteOpenHelper` ile yerel veritabanı: günlük adımlar, yürüyüşler ve rota noktaları
-- Birim testleri: hedef ilerlemesi, kalan adımlar, süre/mesafe formatı, kalori kestirimi ve GPS sıçrama filtresi
+- Android `SensorManager`, `LocationManager`, isteğe bağlı nabız sensörü ve devam eden bildirim kullanan `StepTrackingService`
+- `SQLiteOpenHelper` v2 ile günlük adımlar, yürüyüşler, GPS noktaları, favori rotalar ve nabız örnekleri
+- GPX 1.1 codec'i, raster MBTiles dosyası, yerel JSON yedekleme, PNG paylaşım kartı, ana ekran widget'ı ve Android TextToSpeech
+- Birim testleri: süre/mesafe, GPS sıçrama filtresi, rota ters çevirme, tempo, irtifa ve nabız bölgeleri.
+- İstatistik ekranı: son 7/30/90 gün, günlük ortalama ve kişisel rekor
 - GitHub Actions: birim testleri, Android lint, debug APK derlemesi ve indirilebilir artifact
 
-**İnternet izni uygulama manifestinde tanımlı değildir.** Bu sürümde ağ istemcisi veya uzaktaki aktivite veri deposu yoktur. Gelecekte çevrimdışı harita verisi eklenecekse harita paketleri cihazda tutulmalı ve veri kaynağının lisans/atıf koşulları korunmalıdır.
+**İnternet izni uygulama manifestinde tanımlı değildir.** Bu sürümde ağ istemcisi veya uzaktaki aktivite veri deposu yoktur. Harita paketleri yalnızca kullanıcının seçtiği yerel raster MBTiles dosyasından gelir.
 
 ## Derleme ve APK indirme
 
@@ -75,12 +73,13 @@ Yerel derleme için JDK 17 ve Android SDK API 36 gerekir:
 
 APK çıktısı: `app/build/outputs/apk/debug/app-debug.apk`
 
-## Yol haritası
+## Sonraki iyileştirme alanları
 
-1. Temel sensör, yerel veri deposu ve gerçek yürüyüş oturumu
-2. Oturum ayrıntısı, interaktif rota çizimi ve yerel GPX aktarımı
-3. Daha zengin geçmiş/grafikler ve paylaşılabilir özet kartları
-4. İzinli, protokolü doğrulanmış yerel aksesuar bağlantısı
-5. Yerel dosya yedekleme/geri yükleme ve erişilebilirlik cilası
+- Gerçek telefonlarda ekran kapalı adım/GPS doğruluğu, üretici pil kısıtları ve farklı Android sürümlerinde kullanım testi.
+- Track Back için gelecekte gerçek zamanlı yönlendirme ve sesli dönüş talimatlarının ayrı bir navigasyon özelliği olarak ele alınması.
+- Vektör MBTiles desteği, harita paketleri için daha gelişmiş yönetim ve lisans/atıf akışı.
+- Tempo yumuşatma, irtifa kalibrasyonu ve daha fazla erişilebilirlik/ büyük yazı testi.
+
+Akıllı saat ve yüzük bağlantısı bu kapsamın dışındadır.
 
 Özellikler cihaz simülatörü yanında gerçek telefon üzerinde de test edilmelidir. GPS kalitesi, sensör bulunabilirliği, pil kısıtlamaları ve saat bağlantıları gerçek cihaz davranışına bağlıdır.
