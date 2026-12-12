@@ -27,7 +27,7 @@ internal object WearStepRegistration {
                     return@addListener
                 }
 
-                if (DataType.STEPS !in capabilities.supportedDataTypes) {
+                if (DataType.STEPS !in capabilities.supportedDataTypesPassiveMonitoring) {
                     updateStatus(appContext, WearLocalStore.STATUS_UNSUPPORTED)
                     return@addListener
                 }
