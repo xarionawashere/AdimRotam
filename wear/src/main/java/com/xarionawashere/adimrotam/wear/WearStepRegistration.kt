@@ -14,17 +14,51 @@ internal object WearStepRegistration {
         Thread(runnable, "AdimRotam-Health-Registration").apply { isDaemon = true }
     }
 
-    /** Starts registration asynchronously for UI/activity entry points. */
+    /** Non-blocking registration used by the activity and permission callback. */
     fun register(context: Context) {
         val appContext = context.applicationContext
-        executor.execute { registerBlocking(appContext) }
+        try {
+            val client = HealthServices.getClient(appContext).passiveMonitoringClient
+            val capabilityFuture = client.getCapabilitiesAsync()
+            capabilityFuture.addListener({
+                val capabilities = try {
+                    capabilityFuture.get()
+                } catch (failure: Exception) {
+                    updateStatus(appContext, permissionOrError(failure))
+                    return@addListener
+                }
+
+                if (DataType.STEPS !in capabilities.supportedDataTypesPassiveMonitoring) {
+                    updateStatus(appContext, WearLocalStore.STATUS_UNSUPPORTED)
+                    return@addListener
+                }
+
+                val config = PassiveListenerConfig.builder()
+                    .setDataTypes(setOf(DataType.STEPS))
+                    .build()
+                val registrationFuture = client.setPassiveListenerServiceAsync(
+                    PassiveStepService::class.java,
+                    config
+                )
+                registrationFuture.addListener({
+                    val status = try {
+                        registrationFuture.get()
+                        WearLocalStore.STATUS_REGISTERED
+                    } catch (failure: Exception) {
+                        permissionOrError(failure)
+                    }
+                    updateStatus(appContext, status)
+                }, executor)
+            }, executor)
+        } catch (failure: Exception) {
+            updateStatus(appContext, permissionOrError(failure))
+        }
     }
 
     /**
      * Performs registration on a background thread and waits for Health Services to acknowledge it.
-     * This blocking entry point is intended for WorkManager workers, not the main thread.
+     * The boot worker uses this entry point so WorkManager can retry transient startup failures.
      */
-    @Synchronized
     fun registerBlocking(context: Context): String {
         val appContext = context.applicationContext
         val status = try {
