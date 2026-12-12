@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.xarionawashere.adimrotam.wear"
-    compileSdk = 37
+    compileSdk = 36
     defaultConfig {
         minSdk = 30
         targetSdk = 36
@@ -28,13 +28,13 @@ kotlin {
 
 dependencies {
     implementation(project(":shared"))
-    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.06.00"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.wear.compose:compose-material3:1.7.2")
-    implementation("androidx.wear.compose:compose-foundation:1.7.2")
+    implementation("androidx.wear.compose:compose-material3:1.6.2")
+    implementation("androidx.wear.compose:compose-foundation:1.6.2")
     implementation("androidx.wear:wear:1.3.0")
     implementation("androidx.health:health-services-client:1.1.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
