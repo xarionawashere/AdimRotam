@@ -61,7 +61,7 @@ jobs:
           fi
 
       - name: Run unit tests, lint, and build phone and Wear debug APKs
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug assembleWearDebug
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug :wear:assembleDebug
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v7
