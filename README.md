@@ -31,7 +31,8 @@ Durumlar kaynak kodundaki mevcut davranışı anlatır; “Tamamlandı” ifades
 | Ana ekran adım widget'ı | **Kısmen uygulandı** | Adım/hedef ve ilerleme görünür; olay bazlı ve sistem periyodik yenilemesi vardır. Farklı launcher boyutları ve üreticilerde gerçek cihaz testi sürmelidir. |
 | Otomatik yürüyüş algılama | **Kısmen uygulandı** | Adım takibi çalışırken 2 dakika içinde 45 adım eşiğiyle oturum başlatabilir. Basit eşik yanlış pozitif oluşturabilir; arka plan güvenilirliği test edilmelidir. |
 | Çevrimdışı sesli koçluk | **Kısmen uygulandı** | Cihazda ağ gerektirmeyen Türkçe TTS sesi varsa kilometre başına konuşur; ses yoksa çevrimiçi sese düşmez ve sessiz kalır. |
-| Akıllı saat/yüzük entegrasyonu | **Yok** | Bu kapsamın dışında tutuldu. |
+| Wear OS akıllı saat entegrasyonu | **Kısmen uygulandı** | `shared` ve `wear` modülleri, Health Services pasif adım örneklerinin saatin yerel SQLite veritabanına kaydedilmesi, günlük hedef ekranı ve yeniden başlatma sonrası WorkManager ile kayıt yenileme eklendi. Telefonla senkronizasyon, yürüyüş kaydı, Tile ve Complication sonraki aşamalardadır; gerçek saat test edilmedi. |
+| Akıllı yüzük entegrasyonu | **Yok** | Ayrı bir yüzük entegrasyonu uygulanmadı. |
 | Canlı adım adım navigasyon | **Yok** | Track Back yalnızca kayıtlı rotanın ters çizimidir. |
 | Vektör harita / çevrimiçi harita indirme | **Yok** | Offline/gizlilik yaklaşımı gereği ağdan harita indirme yapılmaz. |
 | Splits/laps ve gelişmiş tempo analizi | **Yok** | Şimdilik örneklerden oluşturulan yaklaşık tempo grafiği bulunur. |
@@ -39,7 +40,8 @@ Durumlar kaynak kodundaki mevcut davranışı anlatır; “Tamamlandı” ifades
 ## Mimari
 
 - **Kotlin, Jetpack Compose ve Material 3** arayüz.
-- **SQLiteOpenHelper** ile cihazda yerel kayıt.
+- **SQLiteOpenHelper** ile cihazda yerel kayıt; saat kendi `adimrotam_wear.db` veritabanını kullanır.
+- **Modüller:** `app` telefon UI/depolama, `shared` platform bağımsız senkron veri tipleri ve adım çakışma politikası, `wear` Wear OS uygulaması ve Health Services pasif adım toplama.
 - **StepTrackingService** ile adım sensörü ve yürüyüş sırasında GPS kaydı.
 - GPX codec'i, raster MBTiles deposu, rota analitiği, paylaşım kartı ve App Widget bileşenleri.
 - Uygulamada INTERNET izni bulunmaz. Bu, gizlilik ve çevrimdışı çalışma hedefinin bir parçasıdır.
@@ -65,7 +67,7 @@ Harita paketleri uygulama tarafından indirilmez. Yalnızca kullanıcının seç
 2. Track Back için rota ters çiziminden ayrı olarak gerçek yönlendirme desteğinin kapsamını değerlendirmek.
 3. Yerel yedekleme/geri yüklemeyi daha kapsamlı şema doğrulaması, büyük dosya davranışı ve hata kurtarma testleriyle güçlendirmek.
 
-Akıllı saat/yüzük entegrasyonu bu yol haritasına dahil değildir. İnternet izni eklenmeyecektir.
+Wear OS geliştirmesi ayrı PR aşamalarıyla ilerler: (1) modül ve yerel saat adım kaydı, (2) çift yönlü Data Layer senkronizasyonu ve çifte sayım koruması, (3) saatten yürüyüş/GPS/nabız, (4) Tile ve Complication, (5) çevrimdışı/izin/bağlantı sağlamlaştırması. Akıllı yüzük entegrasyonu bu kapsama dahil değildir. Telefon ve saat için INTERNET izni eklenmeyecektir.
 
 ## Derleme ve doğrulama
 
@@ -85,3 +87,8 @@ GitHub Actions bu üç kontrolü pull request ve main güncellemelerinde çalı�
 - [ ] Paylaşım kartını en az iki Android paylaşım hedefiyle aç; uygulama dışı paylaşımın çalıştığını doğrula.
 - [ ] Yedek dışa aktar/geri yükle, yanlış dosya seç, aktif takip sırasında geri yükleme girişimini ve bozuk JSON'u kontrol et.
 - [ ] Cihazda çevrimdışı Türkçe TTS olmadığında ağ isteği olmadan sessiz kalındığını doğrula.
+- [ ] Wear OS emülatöründe Health Services sentetik adım verisiyle ekranı, günlük hedefi ve ambient görünümünü doğrula.
+- [ ] Gerçek Wear OS saatte etkinlik tanıma izni reddi, desteklenmeyen Health Services, saat kapalı/şarjda ve ekran ambient senaryolarını dene.
+- [ ] Gerçek Wear OS saati yeniden başlat; uygulamayı elle açmadan WorkManager'ın Health Services pasif adım kaydını yeniden kurduğunu doğrula.
+- [ ] Saat-telefon eşleşmesiyle çevrimdışı Data Layer aktarımını, telefonu kapalıyken saat verisinin korunmasını ve yeniden bağlantıdan sonra yinelenmeyen kayıtları doğrula.
+- [ ] Telefon ve saat aynı zaman aralığında adım sayarken saat takılı/takılı değil senaryolarında günlük toplamın ikiye katlanmadığını gerçek cihazda doğrula.

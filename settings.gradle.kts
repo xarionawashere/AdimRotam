@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "AdimRotam"
-include(":app")
+include(":app", ":shared", ":wear")
