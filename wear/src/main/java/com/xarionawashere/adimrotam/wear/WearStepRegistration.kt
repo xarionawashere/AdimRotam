@@ -14,44 +14,41 @@ internal object WearStepRegistration {
         Thread(runnable, "AdimRotam-Health-Registration").apply { isDaemon = true }
     }
 
+    /** Starts registration asynchronously for UI/activity entry points. */
     fun register(context: Context) {
         val appContext = context.applicationContext
-        try {
+        executor.execute { registerBlocking(appContext) }
+    }
+
+    /**
+     * Performs registration on a background thread and waits for Health Services to acknowledge it.
+     * This blocking entry point is intended for WorkManager workers, not the main thread.
+     */
+    @Synchronized
+    fun registerBlocking(context: Context): String {
+        val appContext = context.applicationContext
+        val status = try {
             val client = HealthServices.getClient(appContext).passiveMonitoringClient
-            val capabilityFuture = client.getCapabilitiesAsync()
-            capabilityFuture.addListener({
-                val capabilities = try {
-                    capabilityFuture.get()
-                } catch (failure: Exception) {
-                    updateStatus(appContext, permissionOrError(failure))
-                    return@addListener
-                }
+            val capabilities = client.getCapabilitiesAsync().get()
 
-                if (DataType.STEPS !in capabilities.supportedDataTypesPassiveMonitoring) {
-                    updateStatus(appContext, WearLocalStore.STATUS_UNSUPPORTED)
-                    return@addListener
-                }
-
+            if (DataType.STEPS !in capabilities.supportedDataTypesPassiveMonitoring) {
+                WearLocalStore.STATUS_UNSUPPORTED
+            } else {
                 val config = PassiveListenerConfig.builder()
                     .setDataTypes(setOf(DataType.STEPS))
                     .build()
-                val registrationFuture = client.setPassiveListenerServiceAsync(
-                    PassiveStepService::class.java,
-                    config
-                )
-                registrationFuture.addListener({
-                    val status = try {
-                        registrationFuture.get()
-                        WearLocalStore.STATUS_REGISTERED
-                    } catch (failure: Exception) {
-                        permissionOrError(failure)
-                    }
-                    updateStatus(appContext, status)
-                }, executor)
-            }, executor)
+                client.setPassiveListenerServiceAsync(PassiveStepService::class.java, config).get()
+                WearLocalStore.STATUS_REGISTERED
+            }
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            WearLocalStore.STATUS_ERROR
         } catch (failure: Exception) {
-            updateStatus(appContext, permissionOrError(failure))
+            permissionOrError(failure)
         }
+
+        updateStatus(appContext, status)
+        return status
     }
 
     private fun permissionOrError(failure: Throwable): String {
@@ -63,7 +60,7 @@ internal object WearStepRegistration {
         return WearLocalStore.STATUS_ERROR
     }
 
-    private fun updateStatus(context: Context, status: String) {
+    internal fun updateStatus(context: Context, status: String) {
         val store = WearLocalStore(context)
         try {
             store.setHealthStatus(status)
