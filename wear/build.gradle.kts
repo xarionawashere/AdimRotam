@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.xarionawashere.adimrotam.wear"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         minSdk = 30
         targetSdk = 36
