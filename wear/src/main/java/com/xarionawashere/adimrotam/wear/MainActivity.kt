@@ -6,11 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,12 +78,12 @@ class MainActivity : ComponentActivity() {
         lifecycle.addObserver(ambientObserver)
         refreshFromStore()
         val filter = IntentFilter(WearLocalStore.ACTION_STEPS_UPDATED)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(stepsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(stepsReceiver, filter)
-        }
+        ContextCompat.registerReceiver(
+            this,
+            stepsReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         setContent {
             MaterialTheme {
