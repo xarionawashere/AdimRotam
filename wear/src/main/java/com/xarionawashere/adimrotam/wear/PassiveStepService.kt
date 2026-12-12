@@ -1,6 +1,8 @@
 package com.xarionawashere.adimrotam.wear
 
 import android.content.Intent
+import android.os.SystemClock
+import java.time.Instant
 import androidx.health.services.client.PassiveListenerService
 import androidx.health.services.client.data.DataPointContainer
 import androidx.health.services.client.data.DataType
@@ -12,10 +14,13 @@ internal class PassiveStepService : PassiveListenerService() {
     override fun onNewDataPointsReceived(dataPoints: DataPointContainer) {
         val store = WearLocalStore(applicationContext)
         try {
+            val bootInstant = Instant.ofEpochMilli(
+                System.currentTimeMillis() - SystemClock.elapsedRealtime()
+            )
             dataPoints.getData(DataType.STEPS).forEach { point ->
-                val count = point.value.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
-                val start = point.startTime.toEpochMilli()
-                val end = point.endTime.toEpochMilli()
+                val count = point.value.toLong().coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+                val start = point.getStartInstant(bootInstant).toEpochMilli()
+                val end = point.getEndInstant(bootInstant).toEpochMilli()
                 if (count > 0 && end > start) {
                     store.addStepSample(
                         StepSampleWindow.fromInterval(
