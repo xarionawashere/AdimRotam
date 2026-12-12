@@ -31,7 +31,7 @@ Durumlar kaynak kodundaki mevcut davranışı anlatır; “Tamamlandı” ifades
 | Ana ekran adım widget'ı | **Kısmen uygulandı** | Adım/hedef ve ilerleme görünür; olay bazlı ve sistem periyodik yenilemesi vardır. Farklı launcher boyutları ve üreticilerde gerçek cihaz testi sürmelidir. |
 | Otomatik yürüyüş algılama | **Kısmen uygulandı** | Adım takibi çalışırken 2 dakika içinde 45 adım eşiğiyle oturum başlatabilir. Basit eşik yanlış pozitif oluşturabilir; arka plan güvenilirliği test edilmelidir. |
 | Çevrimdışı sesli koçluk | **Kısmen uygulandı** | Cihazda ağ gerektirmeyen Türkçe TTS sesi varsa kilometre başına konuşur; ses yoksa çevrimiçi sese düşmez ve sessiz kalır. |
-| Wear OS akıllı saat entegrasyonu | **Kısmen uygulandı** | `shared` ve `wear` modülleri, Health Services pasif adım örneklerinin saatin yerel SQLite veritabanına kaydedilmesi ve günlük hedef ekranı eklendi. Telefonla senkronizasyon, yürüyüş kaydı, Tile ve Complication sonraki aşamalardadır; gerçek saat test edilmedi. |
+| Wear OS akıllı saat entegrasyonu | **Kısmen uygulandı** | `shared` ve `wear` modülleri, Health Services pasif adım örneklerinin saatin yerel SQLite veritabanına kaydedilmesi, günlük hedef ekranı ve yeniden başlatma sonrası WorkManager ile kayıt yenileme eklendi. Telefonla senkronizasyon, yürüyüş kaydı, Tile ve Complication sonraki aşamalardadır; gerçek saat test edilmedi. |
 | Akıllı yüzük entegrasyonu | **Yok** | Ayrı bir yüzük entegrasyonu uygulanmadı. |
 | Canlı adım adım navigasyon | **Yok** | Track Back yalnızca kayıtlı rotanın ters çizimidir. |
 | Vektör harita / çevrimiçi harita indirme | **Yok** | Offline/gizlilik yaklaşımı gereği ağdan harita indirme yapılmaz. |
@@ -89,5 +89,6 @@ GitHub Actions bu üç kontrolü pull request ve main güncellemelerinde çalı�
 - [ ] Cihazda çevrimdışı Türkçe TTS olmadığında ağ isteği olmadan sessiz kalındığını doğrula.
 - [ ] Wear OS emülatöründe Health Services sentetik adım verisiyle ekranı, günlük hedefi ve ambient görünümünü doğrula.
 - [ ] Gerçek Wear OS saatte etkinlik tanıma izni reddi, desteklenmeyen Health Services, saat kapalı/şarjda ve ekran ambient senaryolarını dene.
+- [ ] Gerçek Wear OS saati yeniden başlat; uygulamayı elle açmadan WorkManager'ın Health Services pasif adım kaydını yeniden kurduğunu doğrula.
 - [ ] Saat-telefon eşleşmesiyle çevrimdışı Data Layer aktarımını, telefonu kapalıyken saat verisinin korunmasını ve yeniden bağlantıdan sonra yinelenmeyen kayıtları doğrula.
 - [ ] Telefon ve saat aynı zaman aralığında adım sayarken saat takılı/takılı değil senaryolarında günlük toplamın ikiye katlanmadığını gerçek cihazda doğrula.
