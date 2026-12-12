@@ -4,16 +4,11 @@ on:
   push:
     branches:
       - main
+      - "feature/**"
       - "design/**"
     tags:
       - "v*"
   pull_request:
-    branches:
-      - main
-      - "refactor/**"
-      - "design/**"
-      - "refactor/**"
-      - "design/**"
   workflow_dispatch:
 
 permissions:
@@ -55,6 +50,15 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Guard local-only manifest policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -nE 'android.permission.INTERNET' app/src/main/AndroidManifest.xml wear/src/main/AndroidManifest.xml 2>/dev/null; then
+            echo "The phone and Wear source manifests must not request INTERNET." >&2
+            exit 1
+          fi
 
       - name: Run unit tests, lint, and build debug APK
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug
