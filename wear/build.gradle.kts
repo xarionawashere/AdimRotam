@@ -6,10 +6,10 @@ plugins {
 
 android {
     namespace = "com.xarionawashere.adimrotam.wear"
-    // The Data Layer requires the same application ID on the paired phone and watch.
-    applicationId = "com.xarionawashere.adimrotam"
     compileSdk = 36
     defaultConfig {
+        // The Data Layer requires the same application ID on the paired phone and watch.
+        applicationId = "com.xarionawashere.adimrotam"
         minSdk = 30
         targetSdk = 36
         versionCode = 2
