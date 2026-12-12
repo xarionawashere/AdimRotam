@@ -60,14 +60,22 @@ jobs:
             exit 1
           fi
 
-      - name: Run unit tests, lint, and build debug APK
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug
+      - name: Run unit tests, lint, and build phone and Wear debug APKs
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug assembleWearDebug
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v7
         with:
           name: adimrotam-debug-apk-${{ github.run_number }}
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Wear OS debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: adimrotam-wear-debug-apk-${{ github.run_number }}
+          path: wear/build/outputs/apk/debug/wear-debug.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -80,6 +88,7 @@ jobs:
             echo ""
             echo "- Unit tests: passed"
             echo "- Android lint: passed"
-            echo "- Debug APK: uploaded as workflow artifact"
+            echo "- Phone debug APK: uploaded as workflow artifact"
+            echo "- Wear OS debug APK: uploaded as a separate workflow artifact"
             echo "- Download the APK from the **Artifacts** section of this workflow run."
           } >> "$GITHUB_STEP_SUMMARY"
