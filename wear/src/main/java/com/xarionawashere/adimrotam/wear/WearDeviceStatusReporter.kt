@@ -43,8 +43,7 @@ internal object WearDeviceStatusReporter {
                 batteryStatus == BatteryManager.BATTERY_STATUS_FULL || plugged != 0
             val appVersion = appVersionName(appContext)
             val goal = store.getDailyGoal()
-            val rawSteps = watchSamples.sumOf { it.stepCount.toLong() }
-                .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            val rawSteps = store.getTodayWatchRawSteps()
             val now = System.currentTimeMillis()
 
             val request = PutDataMapRequest.create(SyncPaths.WATCH_STATUS).apply {
