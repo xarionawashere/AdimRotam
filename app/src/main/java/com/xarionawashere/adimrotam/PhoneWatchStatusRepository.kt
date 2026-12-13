@@ -25,7 +25,8 @@ internal object PhoneWatchStatusRepository {
     private const val KEY_PING_MILLIS = "ping_millis"
     private const val KEY_PING_AT = "ping_at"
     private const val TIMEOUT_SECONDS = 4L
-    private const val WEAK_AFTER_MILLIS = 5 * 60 * 1000L
+    private val STALE_PING_AFTER_MILLIS = TimeUnit.MINUTES.toMillis(10)
+    private const val WEAK_RTT_MILLIS = 1_500L
 
     data class Snapshot(
         val connected: Boolean = false,
@@ -153,7 +154,10 @@ internal object PhoneWatchStatusRepository {
                 ?.takeIf { it.isNotBlank() && (errorAt == 0L || now - errorAt < TimeUnit.DAYS.toMillis(1)) }
             val ping = prefs.getLong(KEY_PING_MILLIS, -1L).takeIf { it >= 0L }
             val pingAt = prefs.getLong(KEY_PING_AT, 0L).takeIf { it > 0L }
-            val weak = connected && (lastSync == null || now - lastSync > WEAK_AFTER_MILLIS)
+            // DataItem age indicates stale status, not necessarily a weak radio link.
+            // Only label the link weak when a recent request/response measurement is actually slow.
+            val weak = connected && ping != null && pingAt != null &&
+                now - pingAt <= STALE_PING_AFTER_MILLIS && ping > WEAK_RTT_MILLIS
 
             Snapshot(
                 connected = connected,
