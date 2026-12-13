@@ -100,6 +100,16 @@ internal class WearLocalStore(context: Context) :
 
     fun getTodaySteps(): Int = getStepsForDay(LocalDate.now(ZoneId.systemDefault()).toString())
 
+    /** Watch-originated samples only; used for a walk session so phone samples do not inflate it. */
+    fun getTodayWatchRawSteps(): Int {
+        val zone = ZoneId.systemDefault()
+        val startOfToday = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
+        return getStepSamples(DeviceSource.WATCH, startOfToday)
+            .sumOf { it.stepCount.toLong() }
+            .coerceIn(0L, Int.MAX_VALUE.toLong())
+            .toInt()
+    }
+
     fun getStepsForDay(dayKey: String): Int =
         readableDatabase.rawQuery("SELECT steps FROM daily_steps WHERE day_key = ? LIMIT 1",
             arrayOf(dayKey)).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0 }
