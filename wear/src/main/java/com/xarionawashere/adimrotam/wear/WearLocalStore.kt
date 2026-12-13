@@ -82,7 +82,7 @@ internal class WearLocalStore(context: Context) :
                 put("end_time", sample.endTimeMillis)
                 put("step_count", sample.stepCount)
                 if (sample.watchOnBody == null) putNull("watch_on_body")
-                else put("watch_on_body", if (sample.watchOnBody) 1 else 0)
+                else put("watch_on_body", if (sample.watchOnBody == true) 1 else 0)
                 put("updated_at", sample.updatedAtMillis)
             }
             if (db.insertWithOnConflict("step_samples", null, values, SQLiteDatabase.CONFLICT_IGNORE) == -1L) {
