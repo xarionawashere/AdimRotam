@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
         WatchWalkSession(false, false, 0L, 0L, 0L, 0, 0, 0L, 0)
     )
     private var elapsedSeconds by mutableLongStateOf(0L)
+    private var activeSecondsToday by mutableLongStateOf(0L)
     private var isAmbient by mutableStateOf(false)
     private var phoneConnected by mutableStateOf(false)
     private var phoneNodeName by mutableStateOf<String?>(null)
@@ -158,6 +159,7 @@ class MainActivity : ComponentActivity() {
                     lastRemoteSyncMillis = lastRemoteSyncMillis,
                     walk = walkSession,
                     elapsedSeconds = elapsedSeconds,
+                    activeSecondsToday = activeSecondsToday,
                     onRequestPermission = {
                         permissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
                     },
@@ -231,6 +233,7 @@ class MainActivity : ComponentActivity() {
         healthStatus = store.getHealthStatus()
         walkSession = walkStore.read()
         elapsedSeconds = walkStore.elapsedSeconds()
+        activeSecondsToday = walkStore.activeSecondsToday()
     }
 
     private fun refreshBattery() {
@@ -277,6 +280,7 @@ private fun WearAppScreen(
     lastRemoteSyncMillis: Long,
     walk: WatchWalkSession,
     elapsedSeconds: Long,
+    activeSecondsToday: Long,
     onRequestPermission: () -> Unit,
     onGoalChanged: (Int) -> Unit,
     onStartWalk: () -> Unit,
@@ -355,6 +359,7 @@ private fun WearAppScreen(
                         goal = goal,
                         walk = walk,
                         elapsedSeconds = elapsedSeconds,
+                        activeSecondsToday = activeSecondsToday,
                         status = status
                     )
                     3 -> WatchConnectionPage(
@@ -546,10 +551,10 @@ private fun TodaySummaryPage(
     goal: Int,
     walk: WatchWalkSession,
     elapsedSeconds: Long,
+    activeSecondsToday: Long,
     status: String
 ) {
     val calories = (steps * 0.04).toInt()
-    val activeDuration = if (walk.active) elapsedSeconds else walk.lastDurationSeconds
     val workoutSteps = if (walk.active) (watchRawSteps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
     val distanceKm = steps * 0.75 / 1_000.0
 
@@ -563,7 +568,7 @@ private fun TodaySummaryPage(
         Text("toplam adım", fontSize = 11.sp, color = WearMuted)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            TinyMetric("AKTİF SÜRE", formatDuration(activeDuration), WearBlue, Modifier.weight(1f))
+            TinyMetric("AKTİF SÜRE", formatDuration(activeSecondsToday), WearBlue, Modifier.weight(1f))
             TinyMetric("KALORİ", "~$calories", WearAmber, Modifier.weight(1f))
         }
         Spacer(Modifier.height(6.dp))
