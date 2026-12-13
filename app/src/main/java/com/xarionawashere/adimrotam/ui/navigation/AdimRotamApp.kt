@@ -86,6 +86,7 @@ import com.xarionawashere.adimrotam.ui.history.HistoryScreen
 import com.xarionawashere.adimrotam.ui.settings.SettingsScreen
 import com.xarionawashere.adimrotam.ui.route.RouteScreen
 import com.xarionawashere.adimrotam.ui.history.StepStatisticsSection
+import com.xarionawashere.adimrotam.ui.watch.PhoneWatchStatusScreen
 import com.xarionawashere.adimrotam.StepWidgetProvider
 
 internal data class DashboardSnapshot(
@@ -191,6 +192,12 @@ internal fun AdimRotamApp(
                         icon = { Text("⚙", fontSize = 20.sp) },
                         label = { Text("Ayarlar") }
                     )
+                    NavigationBarItem(
+                        selected = selectedTab == 4,
+                        onClick = { selectedTab = 4 },
+                        icon = { Text("◉", fontSize = 20.sp) },
+                        label = { Text("Saat") }
+                    )
                 }
             }
         ) { scaffoldPadding ->
@@ -252,7 +259,7 @@ internal fun AdimRotamApp(
                         onShareWorkout = onShareWorkout
                     )
 
-                    else -> SettingsScreen(
+                    3 -> SettingsScreen(
                         goal = goal,
                         trackingEnabled = trackingEnabled,
                         onGoalChange = { newGoal ->
@@ -266,6 +273,8 @@ internal fun AdimRotamApp(
                         onBackupExport = onBackupExport,
                         onBackupImport = onBackupImport
                     )
+
+                    else -> PhoneWatchStatusScreen()
                 }
                 }
 
