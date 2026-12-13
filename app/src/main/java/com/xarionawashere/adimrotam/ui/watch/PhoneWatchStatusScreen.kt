@@ -181,8 +181,14 @@ internal fun PhoneWatchStatusScreen() {
                         Text("YANIT SÜRESİ", fontSize = 9.sp, letterSpacing = 0.5.sp,
                             fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(3.dp))
-                        Text(s.pingMillis?.let { "${it} ms" } ?: "Ölçülmedi",
-                            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                        Text(
+                            s.pingMillis?.let { value ->
+                                "${value} ms" + (s.pingAtMillis?.let { " · ${formatDateTime(it)}" } ?: "")
+                            } ?: "Ölçülmedi",
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 13.sp
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
