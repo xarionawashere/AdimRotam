@@ -3,6 +3,8 @@ package com.xarionawashere.adimrotam
 import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
 import com.xarionawashere.adimrotam.domain.model.*
 import com.xarionawashere.adimrotam.domain.calculation.*
+import com.xarionawashere.adimrotam.shared.model.DeviceSource
+import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -45,6 +47,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
 
     private var usingStepCounter = false
     private var usingStepDetector = false
+    private var lastStepSampleEndMillis = 0L
     private var activeWorkoutId = 0L
     private var lastAcceptedLocation: Location? = null
     private var textToSpeech: TextToSpeech? = null
@@ -54,6 +57,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     override fun onCreate() {
         super.onCreate()
         store = LocalFitnessStore(applicationContext)
+        lastStepSampleEndMillis = System.currentTimeMillis() - 1L
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         sensorThread = HandlerThread(
@@ -229,7 +233,15 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     }
 
     private fun recordStepDelta(dayKey: String, delta: Int) {
-        store.addSteps(dayKey, delta)
+        if (delta <= 0) return
+        val now = maxOf(System.currentTimeMillis(), lastStepSampleEndMillis + 1L)
+        val start = lastStepSampleEndMillis.takeIf { it > 0L && it < now } ?: (now - 1L)
+        val sample = StepSampleWindow.fromInterval(
+            deviceSource = DeviceSource.PHONE, startTimeMillis = start, endTimeMillis = now,
+            stepCount = delta, updatedAtMillis = now
+        )
+        lastStepSampleEndMillis = now
+        if (store.addStepSample(sample)) PhoneDataLayerSync.publishStepSample(applicationContext, sample)
         var workout = if (activeWorkoutId > 0L) store.getWorkout(activeWorkoutId) else null
         if (workout?.isInProgress == true && !workout.isPaused) {
             store.addWorkoutSteps(workout.id, delta)

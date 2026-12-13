@@ -44,8 +44,11 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":shared"))
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
     implementation(platform("androidx.compose:compose-bom:2026.06.00"))
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.fragment:fragment:1.9.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.runtime:runtime-saveable")
     implementation("androidx.compose.ui:ui-graphics")

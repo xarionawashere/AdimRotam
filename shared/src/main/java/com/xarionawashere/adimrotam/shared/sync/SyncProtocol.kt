@@ -1,0 +1,100 @@
+package com.xarionawashere.adimrotam.shared.sync
+
+import com.xarionawashere.adimrotam.shared.model.DeviceSource
+import java.util.UUID
+
+/** Stable Wear Data Layer paths and keys shared by the phone and watch modules. */
+object SyncPaths {
+    const val STEP_SAMPLE_PREFIX = "/adimrotam/step-samples/"
+    const val DAILY_GOAL_PREFIX = "/adimrotam/settings/daily-goal/"
+    const val WATCH_STATUS = "/adimrotam/watch-status"
+    const val PING = "/adimrotam/ping"
+    const val PONG = "/adimrotam/pong"
+}
+
+object SyncDataKeys {
+    const val ID = "id"
+    const val SOURCE = "source"
+    const val START_TIME = "start_time"
+    const val END_TIME = "end_time"
+    const val STEP_COUNT = "step_count"
+    const val UPDATED_AT = "updated_at"
+    const val WATCH_ON_BODY = "watch_on_body"
+    const val WATCH_ON_BODY_KNOWN = "watch_on_body_known"
+    const val DAILY_GOAL = "daily_goal"
+    const val UPDATED_BY = "updated_by"
+    const val WATCH_STATUS_PUBLISHED_AT = "watch_status_published_at"
+    const val WATCH_BATTERY_PERCENT = "watch_battery_percent"
+    const val WATCH_IS_CHARGING = "watch_is_charging"
+    const val WATCH_CHARGING_KNOWN = "watch_charging_known"
+    const val WATCH_MODEL = "watch_model"
+    const val WATCH_APP_VERSION = "watch_app_version"
+    const val WATCH_RAW_STEPS_TODAY = "watch_raw_steps_today"
+    const val WATCH_MERGED_STEPS_TODAY = "watch_merged_steps_today"
+    const val WATCH_DAILY_GOAL = "watch_daily_goal"
+    const val WATCH_LAST_SAMPLE_AT = "watch_last_sample_at"
+    const val WATCH_HEALTH_STATUS = "watch_health_status"
+}
+
+/** Transport-neutral message types; later stages map durable records to DataClient and commands to MessageClient. */
+enum class SyncMessageType(val wireValue: String) {
+    STEP_SAMPLES("step_samples"),
+    WORKOUT_RECORDS("workout_records"),
+    SETTINGS("settings"),
+    START_WORKOUT("start_workout"),
+    PAUSE_WORKOUT("pause_workout"),
+    RESUME_WORKOUT("resume_workout"),
+    FINISH_WORKOUT("finish_workout"),
+    ACKNOWLEDGEMENT("acknowledgement");
+
+    companion object {
+        fun fromWireValue(value: String?): SyncMessageType? =
+            entries.firstOrNull { it.wireValue == value }
+    }
+}
+
+data class SyncEnvelope(
+    val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
+    val messageId: String = UUID.randomUUID().toString(),
+    val type: SyncMessageType,
+    val source: DeviceSource,
+    val createdAtMillis: Long,
+    val payloadJson: String
+) {
+    fun isValid(): Boolean =
+        protocolVersion in 1..CURRENT_PROTOCOL_VERSION &&
+            messageId.isNotBlank() && createdAtMillis > 0L && payloadJson.isNotBlank()
+
+    companion object { const val CURRENT_PROTOCOL_VERSION = 1 }
+}
+
+/** LWW settings conflict contract: the newest updatedAtMillis wins. */
+data class SharedSettings(
+    val dailyGoal: Int,
+    val updatedAtMillis: Long,
+    val updatedBy: DeviceSource
+) {
+    fun isValid(): Boolean = dailyGoal in 1_000..100_000 && updatedAtMillis > 0L
+}
+
+/** Cross-device workout identity is a UUID; SQLite row IDs are device-local only. */
+data class SharedWorkoutRecord(
+    val id: String,
+    val source: DeviceSource,
+    val startedAtMillis: Long,
+    val endedAtMillis: Long?,
+    val durationSeconds: Long,
+    val distanceMeters: Double,
+    val steps: Int,
+    val calories: Int,
+    val status: String,
+    val updatedAtMillis: Long
+) {
+    fun isValid(): Boolean =
+        id.isNotBlank() && startedAtMillis > 0L &&
+            (endedAtMillis == null || endedAtMillis >= startedAtMillis) &&
+            durationSeconds >= 0L && distanceMeters.isFinite() && distanceMeters >= 0.0 &&
+            steps >= 0 && calories >= 0 &&
+            status in setOf("IN_PROGRESS", "COMPLETED", "CANCELLED") &&
+            updatedAtMillis > 0L
+}
