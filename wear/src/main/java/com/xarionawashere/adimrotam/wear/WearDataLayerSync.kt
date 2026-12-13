@@ -22,7 +22,14 @@ internal object WearDataLayerSync {
     private val replayedLocalState = AtomicBoolean(false)
 
     fun publishStepSample(context: Context, sample: StepSampleWindow) {
-        executor.execute { publishStepSampleNow(context.applicationContext, sample) }
+        val appContext = context.applicationContext
+        executor.execute {
+            publishStepSampleNow(appContext, sample)
+            runCatching {
+                val store = WearLocalStore(appContext)
+                try { WearDeviceStatusReporter.publish(appContext, store) } finally { store.close() }
+            }.onFailure { Log.w(TAG, "Could not publish the watch health snapshot.", it) }
+        }
     }
 
     fun publishSettings(context: Context, settings: SharedSettings) {
