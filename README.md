@@ -31,7 +31,9 @@ Durumlar kaynak kodundaki mevcut davranışı anlatır; “Tamamlandı” ifades
 | Ana ekran adım widget'ı | **Kısmen uygulandı** | Adım/hedef ve ilerleme görünür; olay bazlı ve sistem periyodik yenilemesi vardır. Farklı launcher boyutları ve üreticilerde gerçek cihaz testi sürmelidir. |
 | Otomatik yürüyüş algılama | **Kısmen uygulandı** | Adım takibi çalışırken 2 dakika içinde 45 adım eşiğiyle oturum başlatabilir. Basit eşik yanlış pozitif oluşturabilir; arka plan güvenilirliği test edilmelidir. |
 | Çevrimdışı sesli koçluk | **Kısmen uygulandı** | Cihazda ağ gerektirmeyen Türkçe TTS sesi varsa kilometre başına konuşur; ses yoksa çevrimiçi sese düşmez ve sessiz kalır. |
-| Wear OS akıllı saat entegrasyonu | **Kısmen uygulandı** | `shared` ve `wear` modülleri, Health Services pasif adım örneklerinin saatin yerel SQLite veritabanına kaydedilmesi, günlük hedef ekranı ve yeniden başlatma sonrası WorkManager ile kayıt yenileme eklendi. Telefonla senkronizasyon, yürüyüş kaydı, Tile ve Complication sonraki aşamalardadır; gerçek saat test edilmedi. |
+| Wear OS yerel adım ve hedef kaydı | **Kısmen uygulandı** | Health Services pasif adım pencereleri saatin yerel SQLite veritabanına kaydedilir; hedef değişikliği Data Layer üzerinden telefona aktarılır. Çift cihaz adım birleştirmesi PR #7 kapsamındadır; fiziksel cihaz testi gereklidir. |
+| Wear OS premium çok sayfalı UI | **Kısmen uygulandı** | Kaydırmalı Adımlar, Aktif Yürüyüş, Bugün, Saat Durumu ve Günlük Hedef ekranları; adım/hedef animasyonu, yürüyüş başlat/duraklat/bitir, durum göstergeleri ve AdımRotam vektör logosu. Adım uzunluğundan hesaplanan mesafe/tempo/kalori tahminidir; saat GPS rotası henüz kaydedilmez. |
+| Telefon Saat Durumu ekranı | **Kısmen uygulandı** | Data Layer düğüm bağlantısı, son durum raporu, pil/şarj, model/uygulama sürümü, saat ham adım örnekleri, birleştirilmiş toplam, hedef karşılaştırması, son örnek ve bilek bilgisi. RTT ping/pong denemesi bulunur; fiziksel taşıyıcı türü/Bluetooth RSSI gibi alçak seviye bağlantı sağlığı Android tarafından güvenilir biçimde sunulmaz. Gerçek cihaz testi gereklidir. |
 | Akıllı yüzük entegrasyonu | **Yok** | Ayrı bir yüzük entegrasyonu uygulanmadı. |
 | Canlı adım adım navigasyon | **Yok** | Track Back yalnızca kayıtlı rotanın ters çizimidir. |
 | Vektör harita / çevrimiçi harita indirme | **Yok** | Offline/gizlilik yaklaşımı gereği ağdan harita indirme yapılmaz. |
@@ -41,7 +43,9 @@ Durumlar kaynak kodundaki mevcut davranışı anlatır; “Tamamlandı” ifades
 
 - **Kotlin, Jetpack Compose ve Material 3** arayüz.
 - **SQLiteOpenHelper** ile cihazda yerel kayıt; saat kendi `adimrotam_wear.db` veritabanını kullanır.
-- **Modüller:** `app` telefon UI/depolama, `shared` platform bağımsız senkron veri tipleri ve adım çakışma politikası, `wear` Wear OS uygulaması ve Health Services pasif adım toplama.
+- **Modüller:** `app` telefon UI/depolama ve Saat Durumu ekranı, `shared` platform bağımsız senkron veri tipleri ve adım çakışma politikası, `wear` Wear OS uygulaması, Health Services pasif adım toplama ve cihaz durumu raporu.
+- **Wear status protokolü:** Saatin pil/model/sürüm/bugünkü örnek/son örnek/hedef/bilek/Health Services durum anlık görüntüsü Wear Data Layer üzerinden paylaşılır. Telefon RTT ölçümü için hafif bir `PING/PONG` mesajı kullanır.
+- **Saat arayüzü:** Adım/hedef halkası, yerel yürüyüş oturum kontrolleri, günlük özet, bağlantı/pil durumu ve telefona eşitlenen günlük hedef sayfaları yatay kaydırmayla açılır. Yuvarlak ekran odaklı, koyu zeminli ve kısa metrik kartlı bir düzendir.
 - **StepTrackingService** ile adım sensörü ve yürüyüş sırasında GPS kaydı.
 - GPX codec'i, raster MBTiles deposu, rota analitiği, paylaşım kartı ve App Widget bileşenleri.
 - Uygulamada INTERNET izni bulunmaz. Bu, gizlilik ve çevrimdışı çalışma hedefinin bir parçasıdır.
@@ -67,7 +71,7 @@ Harita paketleri uygulama tarafından indirilmez. Yalnızca kullanıcının seç
 2. Track Back için rota ters çiziminden ayrı olarak gerçek yönlendirme desteğinin kapsamını değerlendirmek.
 3. Yerel yedekleme/geri yüklemeyi daha kapsamlı şema doğrulaması, büyük dosya davranışı ve hata kurtarma testleriyle güçlendirmek.
 
-Wear OS geliştirmesi ayrı PR aşamalarıyla ilerler: (1) modül ve yerel saat adım kaydı, (2) çift yönlü Data Layer senkronizasyonu ve çifte sayım koruması, (3) saatten yürüyüş/GPS/nabız, (4) Tile ve Complication, (5) çevrimdışı/izin/bağlantı sağlamlaştırması. Akıllı yüzük entegrasyonu bu kapsama dahil değildir. Telefon ve saat için INTERNET izni eklenmeyecektir.
+Wear OS geliştirmesi ayrı PR aşamalarıyla ilerler: (1) modül ve yerel saat adım kaydı, (2) çift yönlü Data Layer senkronizasyonu ve çifte sayım koruması, (3) saat sağlık/durum raporu ve temel premium çok sayfalı arayüz, (4) saat GPS yürüyüş izi ve sensörleri ayrı bir kapsam olarak değerlendirme, (5) Tile/Complication ve çevrimdışı/izin/bağlantı sağlamlaştırması. Bu PR'da saat arayüzündeki mesafe, tempo ve kalori adım uzunluğundan tahmin edilir; donanım tabanlı GPS yürüyüş rotası olarak sunulmaz. Akıllı yüzük entegrasyonu bu kapsama dahil değildir. Telefon ve saat için INTERNET izni eklenmeyecektir.
 
 ## Derleme ve doğrulama
 
@@ -105,3 +109,39 @@ Telefon ve saat arasında günlük adım aralıkları ve günlük hedef, Wearabl
 - [ ] Günlük hedefi saatten değiştir; telefona, telefondan değiştir; saate yansısın.
 - [ ] Bağlantıyı kes; cihazlar yerel kayıt tutmaya devam etsin. Yeniden bağlanınca veriler eşitlensin.
 - [ ] İki cihazda adım sayımı aynı anda açıkken toplamın gereksiz biçimde iki katına çıkmadığını kontrol et.
+
+
+## Wear OS saat durumu ve arayüz (Stage 3)
+
+### Telefon — Saat Durumu
+- **Bağlantı kartı:** Bağlı / bağlı değil / gecikmeli durum, bu oturumda gözlenen bağlı kalma süresi, son başarılı Data Layer güncellemesi, ölçüldüyse ping-pong yanıt süresi ve manuel yenileme.
+- **Donanım:** Saatin yayınladığı pil yüzdesi, şarj bilgisi, model, uygulama sürümü, son durum raporu ve Health Services durumu.
+- **Adım eşitlemesi:** Saat kaynaklı ham örnek toplamı, telefonun aralık birleştirmesi sonrası günlük toplamı, saat ve telefon hedefleri, son örnek zamanı ve son örnekte biliniyorsa on-body durumu.
+- **Sınırlar:** Data Layer bağlı düğüm bilgisini verir; fiziksel aktarımın her zaman doğrudan Bluetooth üzerinden gerçekleştiğini, Bluetooth RSSI değerini veya bilekte olma durumunu her donanımda garanti etmez. Bu alanlar uydurulmaz; bulunmuyorsa “veri yok” gösterilir. Ping ölçümü, uygulamanın PING/PONG mesajına yanıt alabildiği durumda kullanılabilir.
+- **Yenileme:** Ekran ilk açıldığında ve manuel yenilemede durum kontrol edilir; son durum, bağlantı ve eşitleme bilgileri ayrıca aralıklarla tazelenir.
+
+### Wear OS — sayfalar
+1. **Adımlar:** Animasyonlu hedef halkası, toplam adım, kalan hedef, yaklaşık mesafe/kalori ve telefon bağlantı noktası.
+2. **Aktif Yürüyüş:** Yerel oturum başlatma, duraklatma/devam ve bitirme; süre, oturum adımı, yaklaşık mesafe ve tempo.
+3. **Bugün:** Günlük adım/hedef, yaklaşık mesafe/kalori, aktif/son oturum özeti ve Health Services durumu.
+4. **Saat Durumu:** Telefonun bağlantısı, pil yüzdesi, son telefon eşitlemesi ve adım servisi/izin durumu.
+5. **Günlük Hedef:** Saatten hedefi 500 adım aralıklarla değiştirme ve etkinlik izninin eksik olup olmadığını görme.
+
+### Görsel sistem
+- Telefon ve saatte ortak gece laciverti `#050B15`, panel laciverti `#101A2A`, turkuaz vurgu `#38E0D0`, mavi `#55B9FF`, iyi `#36C98F`, uyarı `#F2BD4B`, kopuk/hata `#FF6878`.
+- Telefonda 24–26 dp yuvarlatılmış kartlar, büyük sayısal metrikler ve ikili metrik kartları; saat ekranında kompakt 15–18 dp paneller ve okunabilir büyük adım/süre sayıları.
+- Saat ana sayfasında sayısal değişim ve hedef halkası yumuşak animasyonla güncellenir; ambient modunda animasyon dışarıdan belirgin biçimde azaltılır. Tıklanabilir eylemlerde dokunsal geri bildirim denenir.
+- Wear uygulama simgesi ve başlık işareti depodaki AdımRotam marka simgesine dayanan yerel vektör drawable'dır.
+
+**Henüz gerçek cihazda doğrulanması gerekenler:** Telefon + gerçek Galaxy Watch eşleştirmesi, RTT sürelerinin ve bağlantı tekrarlarının gözlenmesi, pil/şarj raporlaması, on-body veri bulunabilirliği ve yuvarlak/kare farklı ekran yoğunlukları. CI bu donanım davranışlarını kanıtlamaz.
+
+**Yeni kabul kontrol listesi:**
+- [ ] Wear APK başlatıcı simgesinde AdımRotam logosu görünür.
+- [ ] Saatte beş sayfa sağa/sola kaydırılır; ambient modda kontroller gizlenir/azaltılır.
+- [ ] Saatte hedef değişikliği telefona, telefonda hedef değişikliği saate yansır.
+- [ ] Saatte yürüyüşü başlat/duraklat/devam/bitir; uygulama kapanıp açıldığında devam eden oturum durumu korunur.
+- [ ] Saat adım örnekleri telefonda birleştirilmiş toplamda görünür; yinelenen DataItem'lar toplamı büyütmez.
+- [ ] Saat çevrimdışıyken adım/hedef ekranı yerel verilerle çalışır; tekrar bağlanınca durum raporu ve hedef/adım eşitlemesi gelir.
+- [ ] Pil bilinmiyor, izin reddi, saat bağlantısı yok ve hiç senkron yapılmamış boş durumları çökmeden görünür.
+- [ ] Telefonda Saat Durumu ekranında yenileme ve PING/PONG yanıt süresi kontrol edilir.
+- [ ] Her iki manifestte INTERNET izni bulunmadığı doğrulanır.
