@@ -24,6 +24,10 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
             }
         } catch (error: Exception) {
             Log.w(TAG, "Could not apply a Wear Data Layer update.", error)
+            PhoneWatchStatusRepository.recordSyncError(
+                applicationContext,
+                "Senkronizasyon verisi uygulanamadı: ${error.message ?: "bilinmeyen hata"}"
+            )
         } finally {
             dataEvents.release()
         }
