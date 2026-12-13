@@ -1,6 +1,8 @@
 package com.xarionawashere.adimrotam.wear
 
 import android.content.Context
+import java.time.Instant
+import java.time.ZoneId
 
 internal data class WatchWalkSession(
     val active: Boolean,
@@ -62,11 +64,27 @@ internal class WearWorkoutSessionStore(context: Context) {
         return ((now - state.startedAtMillis - state.pausedDurationMillis - activePause).coerceAtLeast(0L) / 1_000L)
     }
 
+    fun activeSecondsToday(now: Long = System.currentTimeMillis()): Long {
+        val zone = ZoneId.systemDefault()
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toString()
+        val completed = if (prefs.getString(KEY_ACTIVE_DAY, null) == today) {
+            prefs.getLong(KEY_ACTIVE_DAY_SECONDS, 0L).coerceAtLeast(0L)
+        } else 0L
+        val state = read()
+        val startedToday = state.active && state.startedAtMillis > 0L &&
+            Instant.ofEpochMilli(state.startedAtMillis).atZone(zone).toLocalDate().toString() == today
+        return completed + if (startedToday) elapsedSeconds(now) else 0L
+    }
+
     fun finish(currentSteps: Int, now: Long = System.currentTimeMillis()): WatchWalkSession {
         val state = read()
         val summarySteps = (currentSteps - state.startSteps).coerceAtLeast(0)
         val duration = elapsedSeconds(now)
         val calories = (summarySteps * CALORIES_PER_STEP).toInt().coerceAtLeast(0)
+        val zone = ZoneId.systemDefault()
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toString()
+        val storedDay = prefs.getString(KEY_ACTIVE_DAY, null)
+        val completedToday = if (storedDay == today) prefs.getLong(KEY_ACTIVE_DAY_SECONDS, 0L) else 0L
         prefs.edit()
             .putBoolean(KEY_ACTIVE, false)
             .putBoolean(KEY_PAUSED, false)
@@ -74,6 +92,8 @@ internal class WearWorkoutSessionStore(context: Context) {
             .putInt(KEY_LAST_STEPS, summarySteps)
             .putLong(KEY_LAST_DURATION, duration)
             .putInt(KEY_LAST_CALORIES, calories)
+            .putString(KEY_ACTIVE_DAY, today)
+            .putLong(KEY_ACTIVE_DAY_SECONDS, completedToday + duration)
             .apply()
         return read()
     }
@@ -88,6 +108,8 @@ internal class WearWorkoutSessionStore(context: Context) {
         private const val KEY_LAST_STEPS = "last_steps"
         private const val KEY_LAST_DURATION = "last_duration_seconds"
         private const val KEY_LAST_CALORIES = "last_calories"
+        private const val KEY_ACTIVE_DAY = "active_day"
+        private const val KEY_ACTIVE_DAY_SECONDS = "active_day_seconds"
         private const val CALORIES_PER_STEP = 0.04
     }
 }
