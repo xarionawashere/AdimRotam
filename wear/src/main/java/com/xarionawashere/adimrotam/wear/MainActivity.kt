@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var walkStore: WearWorkoutSessionStore
 
     private var todaySteps by mutableIntStateOf(0)
+    private var todayWatchSteps by mutableIntStateOf(0)
     private var dailyGoal by mutableIntStateOf(WearLocalStore.DEFAULT_DAILY_GOAL)
     private var healthStatus by mutableStateOf(WearLocalStore.STATUS_NEEDS_PERMISSION)
     private var walkSession by mutableStateOf(
@@ -145,6 +146,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 WearAppScreen(
                     steps = todaySteps,
+                    watchRawSteps = todayWatchSteps,
                     goal = dailyGoal,
                     status = healthStatus,
                     hasActivityPermission = checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) ==
@@ -168,7 +170,7 @@ class MainActivity : ComponentActivity() {
                         refreshFromStore()
                     },
                     onStartWalk = {
-                        walkStore.start(todaySteps)
+                        walkStore.start(todayWatchSteps)
                         refreshFromStore()
                     },
                     onTogglePause = {
@@ -176,7 +178,7 @@ class MainActivity : ComponentActivity() {
                         refreshFromStore()
                     },
                     onFinishWalk = {
-                        walkStore.finish(todaySteps)
+                        walkStore.finish(todayWatchSteps)
                         refreshFromStore()
                     },
                     onTick = {
@@ -224,6 +226,7 @@ class MainActivity : ComponentActivity() {
     private fun refreshFromStore() {
         if (!::store.isInitialized) return
         todaySteps = store.getTodaySteps()
+        todayWatchSteps = store.getTodayWatchRawSteps()
         dailyGoal = store.getDailyGoal()
         healthStatus = store.getHealthStatus()
         walkSession = walkStore.read()
@@ -263,6 +266,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun WearAppScreen(
     steps: Int,
+    watchRawSteps: Int,
     goal: Int,
     status: String,
     hasActivityPermission: Boolean,
@@ -328,7 +332,7 @@ private fun WearAppScreen(
                         onOpenGoal = { selectedPage = 4 }
                     )
                     1 -> WalkPage(
-                        steps = steps,
+                        watchRawSteps = watchRawSteps,
                         walk = walk,
                         elapsedSeconds = elapsedSeconds,
                         ambient = ambient,
@@ -347,6 +351,7 @@ private fun WearAppScreen(
                     )
                     2 -> TodaySummaryPage(
                         steps = steps,
+                        watchRawSteps = watchRawSteps,
                         goal = goal,
                         walk = walk,
                         elapsedSeconds = elapsedSeconds,
@@ -471,7 +476,7 @@ private fun StepHomePage(
 
 @Composable
 private fun WalkPage(
-    steps: Int,
+    watchRawSteps: Int,
     walk: WatchWalkSession,
     elapsedSeconds: Long,
     ambient: Boolean,
@@ -479,7 +484,7 @@ private fun WalkPage(
     onPause: () -> Unit,
     onFinish: () -> Unit
 ) {
-    val workoutSteps = if (walk.active) (steps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
+    val workoutSteps = if (walk.active) (watchRawSteps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
     val seconds = if (walk.active) elapsedSeconds else walk.lastDurationSeconds
     val distanceKm = workoutSteps * 0.75 / 1_000.0
     val pace = if (distanceKm >= 0.05) seconds / distanceKm / 60.0 else null
@@ -537,6 +542,7 @@ private fun WalkPage(
 @Composable
 private fun TodaySummaryPage(
     steps: Int,
+    watchRawSteps: Int,
     goal: Int,
     walk: WatchWalkSession,
     elapsedSeconds: Long,
@@ -544,7 +550,7 @@ private fun TodaySummaryPage(
 ) {
     val calories = (steps * 0.04).toInt()
     val activeDuration = if (walk.active) elapsedSeconds else walk.lastDurationSeconds
-    val workoutSteps = if (walk.active) (steps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
+    val workoutSteps = if (walk.active) (watchRawSteps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
     val distanceKm = steps * 0.75 / 1_000.0
 
     Column(
