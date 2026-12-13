@@ -40,6 +40,7 @@ internal object PhoneWatchStatusRepository {
         val appVersion: String? = null,
         val rawWatchSteps: Int? = null,
         val watchMergedSteps: Int? = null,
+        val phoneMergedSteps: Int = 0,
         val lastSampleMillis: Long? = null,
         val watchGoal: Int? = null,
         val phoneGoal: Int = 8_000,
@@ -102,7 +103,14 @@ internal object PhoneWatchStatusRepository {
             var onBody: Boolean? = null
             var healthStatus: String? = null
             val statusItems = runCatching {
-                Tasks.await(Wearable.getDataClient(appContext).getDataItems(), TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                Tasks.await(
+                    Wearable.getDataClient(appContext).getDataItems(
+                        Uri.parse("wear://*/" + SyncPaths.WATCH_STATUS.trimStart('/')),
+                        com.google.android.gms.wearable.DataClient.FILTER_LITERAL
+                    ),
+                    TIMEOUT_SECONDS,
+                    TimeUnit.SECONDS
+                )
             }.onFailure { Log.w(TAG, "Could not read the latest watch status DataItem.", it) }.getOrNull()
 
             if (statusItems != null) {
@@ -131,7 +139,14 @@ internal object PhoneWatchStatusRepository {
             }
 
             val phoneStore = LocalFitnessStore(appContext)
-            val phoneGoal = try { phoneStore.getDailyGoal() } finally { phoneStore.close() }
+            val phoneGoal: Int
+            val phoneMergedSteps: Int
+            try {
+                phoneGoal = phoneStore.getDailyGoal()
+                phoneMergedSteps = phoneStore.getStepsForDay()
+            } finally {
+                phoneStore.close()
+            }
             val lastSync = prefs.getLong(KEY_LAST_SYNC, 0L).takeIf { it > 0L } ?: lastActive
             val errorAt = prefs.getLong(KEY_LAST_ERROR_AT, 0L)
             val error = prefs.getString(KEY_LAST_ERROR, null)
@@ -153,6 +168,7 @@ internal object PhoneWatchStatusRepository {
                 appVersion = appVersion,
                 rawWatchSteps = rawSteps,
                 watchMergedSteps = mergedSteps,
+                phoneMergedSteps = phoneMergedSteps,
                 lastSampleMillis = lastSample,
                 watchGoal = watchGoal,
                 phoneGoal = phoneGoal,
