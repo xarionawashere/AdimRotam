@@ -50,6 +50,7 @@ internal object WearDeviceStatusReporter {
                 dataMap.putLong(SyncDataKeys.WATCH_STATUS_PUBLISHED_AT, now)
                 dataMap.putInt(SyncDataKeys.WATCH_BATTERY_PERCENT, batteryPercent)
                 dataMap.putBoolean(SyncDataKeys.WATCH_IS_CHARGING, charging)
+                dataMap.putBoolean(SyncDataKeys.WATCH_CHARGING_KNOWN, batteryIntent != null && batteryStatus >= 0)
                 dataMap.putString(SyncDataKeys.WATCH_MODEL, Build.MODEL.orEmpty())
                 dataMap.putString(SyncDataKeys.WATCH_APP_VERSION, appVersion)
                 dataMap.putInt(SyncDataKeys.WATCH_RAW_STEPS_TODAY, rawSteps)
