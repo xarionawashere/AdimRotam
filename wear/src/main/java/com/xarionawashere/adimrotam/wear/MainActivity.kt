@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onGoalChanged = { change ->
                         store.setDailyGoal(dailyGoal + change)
+                        WearDataLayerSync.publishSettings(this, store.getSharedSettings())
                         refreshFromStore()
                     }
                 )
@@ -117,7 +118,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::store.isInitialized) refreshFromStore()
+        if (::store.isInitialized) {
+            refreshFromStore()
+            WearDataLayerSync.publishLocalState(applicationContext)
+        }
     }
 
     override fun onDestroy() {

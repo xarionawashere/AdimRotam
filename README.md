@@ -92,3 +92,16 @@ GitHub Actions bu üç kontrolü pull request ve main güncellemelerinde çalı�
 - [ ] Gerçek Wear OS saati yeniden başlat; uygulamayı elle açmadan WorkManager'ın Health Services pasif adım kaydını yeniden kurduğunu doğrula.
 - [ ] Saat-telefon eşleşmesiyle çevrimdışı Data Layer aktarımını, telefonu kapalıyken saat verisinin korunmasını ve yeniden bağlantıdan sonra yinelenmeyen kayıtları doğrula.
 - [ ] Telefon ve saat aynı zaman aralığında adım sayarken saat takılı/takılı değil senaryolarında günlük toplamın ikiye katlanmadığını gerçek cihazda doğrula.
+
+
+## Wear OS ile anlık yerel eşitleme (Stage 2)
+
+Telefon ve saat arasında günlük adım aralıkları ve günlük hedef, Wearable Data Layer üzerinden acil öncelikli DataItem güncellemeleriyle aktarılır. Kayıtlar her iki cihazda da yerel SQLite veritabanında tutulur; sabit örnek kimlikleri aynı aralığın tekrar teslim edilmesini engeller. Çakışan aralıklar ortak modüldeki birleştirme kuralıyla hesaplanır. Hedef değişikliklerinde son güncelleme zaman damgası kullanılır. Bağlantı yokken kaynak yerel kayıt silinmez; Data Layer güncellemeleri bağlantı geri geldiğinde aktarabilir.
+
+**Doğrulama durumu:** CI derleme/test sonuçları otomatik kontrol edilir. Fiziksel telefon + Wear OS saat eşleştirmesi bu CI ile kanıtlanamaz.
+
+**Cihaz kabul kontrol listesi:**
+- [ ] Saatte yürüyüş yap; telefonun Bugün ekranındaki adım sayısı kısa gecikmeyle artsın.
+- [ ] Günlük hedefi saatten değiştir; telefona, telefondan değiştir; saate yansısın.
+- [ ] Bağlantıyı kes; cihazlar yerel kayıt tutmaya devam etsin. Yeniden bağlanınca veriler eşitlensin.
+- [ ] İki cihazda adım sayımı aynı anda açıkken toplamın gereksiz biçimde iki katına çıkmadığını kontrol et.

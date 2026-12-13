@@ -4,6 +4,14 @@ import com.xarionawashere.adimrotam.data.repository.FitnessRepository
 import com.xarionawashere.adimrotam.domain.model.*
 import com.xarionawashere.adimrotam.domain.route.*
 import com.xarionawashere.adimrotam.domain.calculation.*
+import com.xarionawashere.adimrotam.PhoneDataLayerSync
+import com.xarionawashere.adimrotam.shared.model.DeviceSource
+import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
+import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.math.roundToInt
 
 import android.content.ContentValues
 import android.content.Context
@@ -24,7 +32,8 @@ import android.util.Base64
 internal class LocalFitnessStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION), FitnessRepository {
 
-    private val preferences = context.applicationContext.getSharedPreferences(
+    private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences(
         PREFERENCES_NAME,
         Context.MODE_PRIVATE
     )
@@ -80,6 +89,10 @@ internal class LocalFitnessStore(context: Context) :
         db.execSQL("CREATE INDEX index_workouts_started_at ON workouts(started_at DESC)")
         db.execSQL("CREATE INDEX index_track_points_workout_time ON track_points(workout_id, timestamp)")
         createFeatureTables(db)
+        createStepSamplesTable(db)
+        if (!preferences.contains(KEY_STEP_SYNC_CUTOFF_MILLIS)) {
+            preferences.edit().putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, System.currentTimeMillis()).apply()
+        }
     }
 
     private fun createFeatureTables(db: SQLiteDatabase) {
@@ -127,10 +140,35 @@ internal class LocalFitnessStore(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS index_workout_samples_time ON workout_samples(workout_id, timestamp)")
     }
 
+    private fun createStepSamplesTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS step_samples (
+                id TEXT PRIMARY KEY NOT NULL,
+                day_key TEXT NOT NULL,
+                source TEXT NOT NULL,
+                start_time INTEGER NOT NULL,
+                end_time INTEGER NOT NULL,
+                step_count INTEGER NOT NULL CHECK(step_count >= 0),
+                watch_on_body INTEGER,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_step_samples_source_time ON step_samples(source, start_time)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_step_samples_range ON step_samples(start_time, end_time)")
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Version 1 data remains intact; version 2 adds route favorites and optional heart-rate samples.
+        // Version 1 remains intact; version 2 adds routes/heart rate; version 3 adds step intervals.
         if (oldVersion < 2) createFeatureTables(db)
-        if (newVersion > 2) {
+        if (oldVersion < 3) {
+            createStepSamplesTable(db)
+            if (!preferences.contains(KEY_STEP_SYNC_CUTOFF_MILLIS)) {
+                preferences.edit().putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, System.currentTimeMillis()).apply()
+            }
+        }
+        if (newVersion > 3) {
             throw IllegalStateException("Missing local database migration from version $oldVersion to $newVersion")
         }
     }
@@ -193,9 +231,161 @@ internal class LocalFitnessStore(context: Context) :
         .coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
 
     override fun setDailyGoal(goal: Int) {
+        val normalized = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
+        val updatedAt = System.currentTimeMillis()
         preferences.edit()
-            .putInt(KEY_DAILY_GOAL, goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
+            .putInt(KEY_DAILY_GOAL, normalized)
+            .putLong(KEY_DAILY_GOAL_UPDATED_AT, updatedAt)
+            .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
             .apply()
+        PhoneDataLayerSync.publishSettings(appContext, SharedSettings(normalized, updatedAt, DeviceSource.PHONE))
+    }
+
+    /** Returns the local goal and its last-writer-wins metadata. */
+    fun getDailyGoalSettings(): SharedSettings {
+        val currentGoal = getDailyGoal()
+        var updatedAt = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, -1L)
+        var source = DeviceSource.fromWireValue(preferences.getString(KEY_DAILY_GOAL_UPDATED_BY, null))
+            ?: DeviceSource.PHONE
+        if (updatedAt < 0L) {
+            // An untouched default must not override a custom goal set on the watch.
+            updatedAt = if (preferences.contains(KEY_DAILY_GOAL)) System.currentTimeMillis() else 0L
+            source = DeviceSource.PHONE
+            if (updatedAt > 0L) {
+                preferences.edit().putLong(KEY_DAILY_GOAL_UPDATED_AT, updatedAt)
+                    .putString(KEY_DAILY_GOAL_UPDATED_BY, source.wireValue).apply()
+            }
+        }
+        return SharedSettings(currentGoal, updatedAt, source)
+    }
+
+    /** Applies remote settings without echoing them as a new local edit. */
+    fun applySyncedDailyGoal(settings: SharedSettings): Boolean {
+        if (!settings.isValid()) return false
+        val local = getDailyGoalSettings()
+        val incomingWins = settings.updatedAtMillis > local.updatedAtMillis ||
+            (settings.updatedAtMillis == local.updatedAtMillis &&
+                settings.updatedBy.wireValue > local.updatedBy.wireValue)
+        if (!incomingWins) return false
+        preferences.edit()
+            .putInt(KEY_DAILY_GOAL, settings.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
+            .putLong(KEY_DAILY_GOAL_UPDATED_AT, settings.updatedAtMillis)
+            .putString(KEY_DAILY_GOAL_UPDATED_BY, settings.updatedBy.wireValue).apply()
+        return true
+    }
+
+    /** Inserts an interval once and adjusts totals only by its marginal merged contribution. */
+    fun addStepSample(sample: StepSampleWindow): Boolean {
+        if (!sample.isValid() || sample.stepCount <= 0 ||
+            sample.endTimeMillis - sample.startTimeMillis > MAX_STEP_SAMPLE_DURATION_MILLIS
+        ) return false
+        val dayKey = Instant.ofEpochMilli(sample.startTimeMillis)
+            .atZone(ZoneId.systemDefault()).toLocalDate().toString()
+        val days = affectedDayKeys(sample)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val before = days.associateWith { mergedStepsForDay(db, it) }
+            val values = ContentValues().apply {
+                put("id", sample.id)
+                put("day_key", dayKey)
+                put("source", sample.deviceSource.wireValue)
+                put("start_time", sample.startTimeMillis)
+                put("end_time", sample.endTimeMillis)
+                put("step_count", sample.stepCount)
+                if (sample.watchOnBody == null) putNull("watch_on_body")
+                else put("watch_on_body", if (sample.watchOnBody) 1 else 0)
+                put("updated_at", sample.updatedAtMillis)
+            }
+            if (db.insertWithOnConflict("step_samples", null, values, SQLiteDatabase.CONFLICT_IGNORE) == -1L) {
+                return false
+            }
+            days.forEach { day ->
+                adjustDailySteps(db, day, mergedStepsForDay(db, day) - (before[day] ?: 0))
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally { db.endTransaction() }
+    }
+
+    /** Avoids adding pre-migration watch intervals already represented by the phone's legacy totals. */
+    fun normalizeIncomingStepSample(sample: StepSampleWindow): StepSampleWindow? {
+        if (!sample.isValid() || sample.stepCount <= 0) return null
+        val cutoff = preferences.getLong(KEY_STEP_SYNC_CUTOFF_MILLIS, 0L)
+        if (cutoff <= 0L || sample.deviceSource == DeviceSource.PHONE || sample.startTimeMillis >= cutoff) return sample
+        if (sample.endTimeMillis <= cutoff) return null
+        val duration = sample.endTimeMillis - sample.startTimeMillis
+        if (duration <= 0L) return null
+        val clipped = (sample.stepCount.toDouble() * (sample.endTimeMillis - cutoff).toDouble() /
+            duration.toDouble()).roundToInt()
+        if (clipped <= 0) return null
+        return StepSampleWindow.fromInterval(sample.deviceSource, cutoff, sample.endTimeMillis, clipped,
+            sample.watchOnBody, sample.updatedAtMillis)
+    }
+
+    fun getStepSamples(source: DeviceSource, sinceMillis: Long): List<StepSampleWindow> {
+        val result = mutableListOf<StepSampleWindow>()
+        readableDatabase.query("step_samples", null, "source = ? AND end_time >= ?",
+            arrayOf(source.wireValue, sinceMillis.toString()), null, null, "start_time ASC").use { cursor ->
+            while (cursor.moveToNext()) result += cursor.toStepSample()
+        }
+        return result
+    }
+
+    private fun mergedStepsForDay(db: SQLiteDatabase, dayKey: String): Int {
+        val date = LocalDate.parse(dayKey)
+        val zone = ZoneId.systemDefault()
+        val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val samples = mutableListOf<StepSampleWindow>()
+        db.query("step_samples", null, "end_time > ? AND start_time < ?",
+            arrayOf(start.toString(), end.toString()), null, null, "start_time ASC").use { cursor ->
+            while (cursor.moveToNext()) samples += cursor.toStepSample()
+        }
+        return StepSampleMerger.totalForRange(samples, start, end)
+    }
+
+    private fun affectedDayKeys(sample: StepSampleWindow): List<String> {
+        val zone = ZoneId.systemDefault()
+        var date = Instant.ofEpochMilli(sample.startTimeMillis).atZone(zone).toLocalDate()
+        val last = Instant.ofEpochMilli((sample.endTimeMillis - 1L).coerceAtLeast(sample.startTimeMillis))
+            .atZone(zone).toLocalDate()
+        val days = mutableListOf<String>()
+        while (!date.isAfter(last)) {
+            days += date.toString()
+            date = date.plusDays(1)
+        }
+        return days
+    }
+
+    private fun adjustDailySteps(db: SQLiteDatabase, dayKey: String, delta: Int) {
+        if (delta == 0) return
+        val current = db.rawQuery("SELECT steps FROM daily_steps WHERE day_key = ? LIMIT 1",
+            arrayOf(dayKey)).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else null }
+        val next = ((current ?: 0).toLong() + delta.toLong()).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        if (current == null) {
+            db.insertOrThrow("daily_steps", null, ContentValues().apply {
+                put("day_key", dayKey); put("steps", next); put("updated_at", System.currentTimeMillis())
+            })
+        } else {
+            db.update("daily_steps", ContentValues().apply {
+                put("steps", next); put("updated_at", System.currentTimeMillis())
+            }, "day_key = ?", arrayOf(dayKey))
+        }
+    }
+
+    private fun Cursor.toStepSample(): StepSampleWindow {
+        val onBody = getColumnIndexOrThrow("watch_on_body")
+        return StepSampleWindow(
+            id = getString(getColumnIndexOrThrow("id")),
+            deviceSource = DeviceSource.fromWireValue(getString(getColumnIndexOrThrow("source")))
+                ?: error("Unknown step sample source"),
+            startTimeMillis = getLong(getColumnIndexOrThrow("start_time")),
+            endTimeMillis = getLong(getColumnIndexOrThrow("end_time")),
+            stepCount = getInt(getColumnIndexOrThrow("step_count")),
+            watchOnBody = if (isNull(onBody)) null else getInt(onBody) != 0,
+            updatedAtMillis = getLong(getColumnIndexOrThrow("updated_at"))
+        )
     }
 
     override fun isTrackingEnabled(): Boolean = preferences.getBoolean(KEY_TRACKING_ENABLED, false)
@@ -635,14 +825,18 @@ internal class LocalFitnessStore(context: Context) :
             db.endTransaction()
         }
         val settings = root.optJSONObject("settings") ?: JSONObject()
+        val restoredGoal = settings.optInt(KEY_DAILY_GOAL, DEFAULT_DAILY_GOAL).coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
         preferences.edit()
-            .putInt(KEY_DAILY_GOAL, settings.optInt(KEY_DAILY_GOAL, DEFAULT_DAILY_GOAL).coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
+            .putInt(KEY_DAILY_GOAL, restoredGoal)
+            .putLong(KEY_DAILY_GOAL_UPDATED_AT, System.currentTimeMillis())
+            .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
             .putBoolean(KEY_AUTO_WALK, settings.optBoolean(KEY_AUTO_WALK, false))
             .putBoolean(KEY_VOICE_COACH, settings.optBoolean(KEY_VOICE_COACH, false))
             .putInt(KEY_PROFILE_AGE, settings.optInt(KEY_PROFILE_AGE, 0).coerceIn(0, 110))
+            .putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, System.currentTimeMillis())
             .remove(KEY_LAST_RAW_STEPS)
-            .remove(KEY_LAST_RAW_DAY)
-            .apply()
+            .remove(KEY_LAST_RAW_DAY).apply()
+        writableDatabase.delete("step_samples", null, null)
         setTrackingEnabled(false)
     }
 
@@ -688,9 +882,13 @@ internal class LocalFitnessStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "adimrotam_local.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
         private const val PREFERENCES_NAME = "adimrotam_preferences"
         private const val KEY_DAILY_GOAL = "daily_step_goal"
+        private const val KEY_DAILY_GOAL_UPDATED_AT = "daily_step_goal_updated_at"
+        private const val KEY_DAILY_GOAL_UPDATED_BY = "daily_step_goal_updated_by"
+        private const val KEY_STEP_SYNC_CUTOFF_MILLIS = "wear_sync_cutoff_millis"
+        private const val MAX_STEP_SAMPLE_DURATION_MILLIS = 24L * 60L * 60L * 1000L
         private const val KEY_TRACKING_ENABLED = "tracking_enabled"
         private const val KEY_LAST_RAW_STEPS = "last_raw_step_counter"
         private const val KEY_LAST_RAW_DAY = "last_raw_step_day"

@@ -22,17 +22,17 @@ internal class PassiveStepService : PassiveListenerService() {
                 val start = point.getStartInstant(bootInstant).toEpochMilli()
                 val end = point.getEndInstant(bootInstant).toEpochMilli()
                 if (count > 0 && end > start) {
-                    store.addStepSample(
-                        StepSampleWindow.fromInterval(
-                            deviceSource = DeviceSource.WATCH,
-                            startTimeMillis = start,
-                            endTimeMillis = end,
-                            stepCount = count,
-                            // Health Services has no cross-device universal on-body boolean here.
-                            // The optional sensor-based refinement belongs to a later compatibility stage.
-                            watchOnBody = null
-                        )
+                    val sample = StepSampleWindow.fromInterval(
+                        deviceSource = DeviceSource.WATCH,
+                        startTimeMillis = start,
+                        endTimeMillis = end,
+                        stepCount = count,
+                        // Health Services has no cross-device universal on-body boolean here.
+                        watchOnBody = null
                     )
+                    if (store.addStepSample(sample)) {
+                        WearDataLayerSync.publishStepSample(applicationContext, sample)
+                    }
                 }
             }
             store.setHealthStatus(WearLocalStore.STATUS_REGISTERED)

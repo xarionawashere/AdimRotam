@@ -3,6 +3,25 @@ package com.xarionawashere.adimrotam.shared.sync
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import java.util.UUID
 
+/** Stable Wear Data Layer paths and keys shared by the phone and watch modules. */
+object SyncPaths {
+    const val STEP_SAMPLE_PREFIX = "/adimrotam/step-samples/"
+    const val DAILY_GOAL_PREFIX = "/adimrotam/settings/daily-goal/"
+}
+
+object SyncDataKeys {
+    const val ID = "id"
+    const val SOURCE = "source"
+    const val START_TIME = "start_time"
+    const val END_TIME = "end_time"
+    const val STEP_COUNT = "step_count"
+    const val UPDATED_AT = "updated_at"
+    const val WATCH_ON_BODY = "watch_on_body"
+    const val WATCH_ON_BODY_KNOWN = "watch_on_body_known"
+    const val DAILY_GOAL = "daily_goal"
+    const val UPDATED_BY = "updated_by"
+}
+
 /** Transport-neutral message types; later stages map durable records to DataClient and commands to MessageClient. */
 enum class SyncMessageType(val wireValue: String) {
     STEP_SAMPLES("step_samples"),

@@ -30,5 +30,17 @@
             android:name=".PassiveStepService"
             android:exported="true"
             android:permission="com.google.android.wearable.healthservices.permission.PASSIVE_DATA_BINDING" />
+        <service
+            android:name=".WearDataLayerListenerService"
+            android:exported="true"
+            android:permission="com.google.android.gms.wearable.BIND_LISTENER">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+                    android:scheme="wear"
+                    android:host="*"
+                    android:pathPrefix="/adimrotam" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

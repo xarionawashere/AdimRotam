@@ -160,6 +160,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::store.isInitialized) PhoneDataLayerSync.publishLocalState(applicationContext)
+    }
+
     private fun performIoTask(
         task: () -> Unit,
         onSuccess: () -> Unit,
