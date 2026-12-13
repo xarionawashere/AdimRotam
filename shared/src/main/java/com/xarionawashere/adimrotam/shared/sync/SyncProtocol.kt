@@ -32,8 +32,6 @@ object SyncDataKeys {
     const val WATCH_MERGED_STEPS_TODAY = "watch_merged_steps_today"
     const val WATCH_DAILY_GOAL = "watch_daily_goal"
     const val WATCH_LAST_SAMPLE_AT = "watch_last_sample_at"
-    const val WATCH_ON_BODY = "watch_on_body"
-    const val WATCH_ON_BODY_KNOWN = "watch_on_body_known"
     const val WATCH_HEALTH_STATUS = "watch_health_status"
 }
 
