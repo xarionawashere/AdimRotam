@@ -26,6 +26,7 @@ object SyncDataKeys {
     const val WATCH_STATUS_PUBLISHED_AT = "watch_status_published_at"
     const val WATCH_BATTERY_PERCENT = "watch_battery_percent"
     const val WATCH_IS_CHARGING = "watch_is_charging"
+    const val WATCH_CHARGING_KNOWN = "watch_charging_known"
     const val WATCH_MODEL = "watch_model"
     const val WATCH_APP_VERSION = "watch_app_version"
     const val WATCH_RAW_STEPS_TODAY = "watch_raw_steps_today"
