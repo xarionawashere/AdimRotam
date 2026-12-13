@@ -36,6 +36,7 @@ internal class WearDataLayerListenerService : WearableListenerService() {
             path.startsWith(SyncPaths.STEP_SAMPLE_PREFIX) -> {
                 val id = data.getString(SyncDataKeys.ID) ?: return
                 val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) ?: return
+                recordPhoneSync(source)
                 val known = data.getBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, false)
                 val sample = StepSampleWindow(
                     id = id,
@@ -56,6 +57,7 @@ internal class WearDataLayerListenerService : WearableListenerService() {
             }
             path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
                 val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
+                recordPhoneSync(source)
                 val settings = SharedSettings(
                     dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
                     updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
@@ -85,6 +87,13 @@ internal class WearDataLayerListenerService : WearableListenerService() {
             }.onFailure { Log.w(TAG, "Could not create watch ping response.", it) }
         }
         super.onMessageReceived(messageEvent)
+    }
+
+    private fun recordPhoneSync(source: DeviceSource) {
+        if (source != DeviceSource.PHONE) return
+        applicationContext.getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
+            .putLong("last_remote_sync", System.currentTimeMillis())
+            .apply()
     }
 
     private fun broadcastRefresh() {
