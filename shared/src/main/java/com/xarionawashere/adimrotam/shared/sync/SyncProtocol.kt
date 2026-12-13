@@ -7,6 +7,9 @@ import java.util.UUID
 object SyncPaths {
     const val STEP_SAMPLE_PREFIX = "/adimrotam/step-samples/"
     const val DAILY_GOAL_PREFIX = "/adimrotam/settings/daily-goal/"
+    const val WATCH_STATUS = "/adimrotam/watch-status"
+    const val PING = "/adimrotam/ping"
+    const val PONG = "/adimrotam/pong"
 }
 
 object SyncDataKeys {
@@ -20,6 +23,18 @@ object SyncDataKeys {
     const val WATCH_ON_BODY_KNOWN = "watch_on_body_known"
     const val DAILY_GOAL = "daily_goal"
     const val UPDATED_BY = "updated_by"
+    const val WATCH_STATUS_PUBLISHED_AT = "watch_status_published_at"
+    const val WATCH_BATTERY_PERCENT = "watch_battery_percent"
+    const val WATCH_IS_CHARGING = "watch_is_charging"
+    const val WATCH_MODEL = "watch_model"
+    const val WATCH_APP_VERSION = "watch_app_version"
+    const val WATCH_RAW_STEPS_TODAY = "watch_raw_steps_today"
+    const val WATCH_MERGED_STEPS_TODAY = "watch_merged_steps_today"
+    const val WATCH_DAILY_GOAL = "watch_daily_goal"
+    const val WATCH_LAST_SAMPLE_AT = "watch_last_sample_at"
+    const val WATCH_ON_BODY = "watch_on_body"
+    const val WATCH_ON_BODY_KNOWN = "watch_on_body_known"
+    const val WATCH_HEALTH_STATUS = "watch_health_status"
 }
 
 /** Transport-neutral message types; later stages map durable records to DataClient and commands to MessageClient. */
