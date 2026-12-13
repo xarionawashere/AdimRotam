@@ -6,6 +6,8 @@ import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataItem
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.MessageEvent
+import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
@@ -45,7 +47,11 @@ internal class WearDataLayerListenerService : WearableListenerService() {
                     updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT)
                 )
                 val store = WearLocalStore(applicationContext)
-                val inserted = try { store.addStepSample(sample) } finally { store.close() }
+                val inserted = try {
+                    store.addStepSample(sample).also {
+                        if (it) WearDeviceStatusReporter.publish(applicationContext, store)
+                    }
+                } finally { store.close() }
                 if (inserted) broadcastRefresh()
             }
             path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
@@ -56,10 +62,29 @@ internal class WearDataLayerListenerService : WearableListenerService() {
                     updatedBy = source
                 )
                 val store = WearLocalStore(applicationContext)
-                val changed = try { store.applySharedSettings(settings) } finally { store.close() }
+                val changed = try {
+                    store.applySharedSettings(settings).also {
+                        if (it) WearDeviceStatusReporter.publish(applicationContext, store)
+                    }
+                } finally { store.close() }
                 if (changed) broadcastRefresh()
             }
         }
+    }
+
+    override fun onMessageReceived(messageEvent: MessageEvent) {
+        if (messageEvent.path == SyncPaths.PING) {
+            runCatching {
+                Wearable.getMessageClient(applicationContext).sendMessage(
+                    messageEvent.sourceNodeId,
+                    SyncPaths.PONG,
+                    messageEvent.data
+                ).addOnFailureListener {
+                    Log.w(TAG, "Could not send watch ping response.", it)
+                }
+            }.onFailure { Log.w(TAG, "Could not create watch ping response.", it) }
+        }
+        super.onMessageReceived(messageEvent)
     }
 
     private fun broadcastRefresh() {
