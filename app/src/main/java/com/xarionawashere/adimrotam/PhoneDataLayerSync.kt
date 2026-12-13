@@ -62,8 +62,14 @@ internal object PhoneDataLayerSync {
         }.asPutDataRequest().setUrgent()
         runCatching {
             Wearable.getDataClient(context).putDataItem(request)
-                .addOnFailureListener { Log.w(TAG, "Step transfer failed; local data is retained.", it) }
-        }.onFailure { Log.w(TAG, "Wear Data Layer is not currently available.", it) }
+                .addOnFailureListener {
+                    PhoneWatchStatusRepository.recordSyncError(context, "Adım örneği aktarımı başarısız: ${it.message}")
+                    Log.w(TAG, "Step transfer failed; local data is retained.", it)
+                }
+        }.onFailure {
+            PhoneWatchStatusRepository.recordSyncError(context, "Wear Data Layer kullanılamıyor: ${it.message}")
+            Log.w(TAG, "Wear Data Layer is not currently available.", it)
+        }
     }
 
     private fun publishSettingsNow(context: Context, settings: SharedSettings) {
@@ -77,7 +83,13 @@ internal object PhoneDataLayerSync {
         }.asPutDataRequest().setUrgent()
         runCatching {
             Wearable.getDataClient(context).putDataItem(request)
-                .addOnFailureListener { Log.w(TAG, "Goal transfer failed; local setting is retained.", it) }
-        }.onFailure { Log.w(TAG, "Wear Data Layer is not currently available.", it) }
+                .addOnFailureListener {
+                    PhoneWatchStatusRepository.recordSyncError(context, "Hedef aktarımı başarısız: ${it.message}")
+                    Log.w(TAG, "Goal transfer failed; local setting is retained.", it)
+                }
+        }.onFailure {
+            PhoneWatchStatusRepository.recordSyncError(context, "Wear Data Layer kullanılamıyor: ${it.message}")
+            Log.w(TAG, "Wear Data Layer is not currently available.", it)
+        }
     }
 }
