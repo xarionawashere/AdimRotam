@@ -122,7 +122,9 @@ internal object PhoneWatchStatusRepository {
                         val publishedAt = map.getLong(SyncDataKeys.WATCH_STATUS_PUBLISHED_AT, 0L)
                         lastActive = publishedAt.takeIf { it > 0L }
                         batteryPercent = map.getInt(SyncDataKeys.WATCH_BATTERY_PERCENT, -1).takeIf { it in 0..100 }
-                        charging = map.getBoolean(SyncDataKeys.WATCH_IS_CHARGING)
+                        charging = if (map.getBoolean(SyncDataKeys.WATCH_CHARGING_KNOWN, false)) {
+                            map.getBoolean(SyncDataKeys.WATCH_IS_CHARGING)
+                        } else null
                         modelName = map.getString(SyncDataKeys.WATCH_MODEL)?.takeIf { it.isNotBlank() }
                         appVersion = map.getString(SyncDataKeys.WATCH_APP_VERSION)?.takeIf { it.isNotBlank() }
                         rawSteps = map.getInt(SyncDataKeys.WATCH_RAW_STEPS_TODAY, -1).takeIf { it >= 0 }
