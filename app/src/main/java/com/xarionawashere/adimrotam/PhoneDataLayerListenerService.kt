@@ -6,6 +6,7 @@ import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataItem
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
@@ -52,6 +53,7 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
                 } finally {
                     store.close()
                 }
+                PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
                 if (inserted) notifyPhoneDataChanged()
             }
             path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
@@ -63,9 +65,20 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
                 )
                 val store = LocalFitnessStore(applicationContext)
                 val changed = try { store.applySyncedDailyGoal(settings) } finally { store.close() }
+                PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
                 if (changed) notifyPhoneDataChanged()
             }
+            path == SyncPaths.WATCH_STATUS -> {
+                PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
+            }
         }
+    }
+
+    override fun onMessageReceived(messageEvent: MessageEvent) {
+        if (messageEvent.path == SyncPaths.PONG) {
+            PhoneWatchStatusRepository.recordPingReply(applicationContext, messageEvent.data)
+        }
+        super.onMessageReceived(messageEvent)
     }
 
     private fun notifyPhoneDataChanged() {
