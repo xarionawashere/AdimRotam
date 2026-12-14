@@ -309,8 +309,21 @@ class MainActivity : ComponentActivity(),
                 try {
                     items.forEach { item ->
                         val path = item.uri?.path ?: return@forEach
-                        if (path.startsWith(SyncPaths.DAILY_GOAL_PREFIX)) {
-                            applyPhoneSettings(DataMapItem.fromDataItem(item).dataMap, "resume")
+                        when {
+                            // Recover durable ACKs that arrived while the watch app/process was not active.
+                            path.startsWith(SyncPaths.ACK + "/") -> {
+                                val data = DataMapItem.fromDataItem(item).dataMap
+                                val syncId = data.getString(SyncDataKeys.SYNC_ID)
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: data.getString(SyncDataKeys.ID)?.takeIf { it.isNotBlank() }
+                                if (syncId != null) {
+                                    WearDataLayerSync.acknowledgeSyncItem(applicationContext, syncId, item.uri)
+                                    Log.i(TAG, "DL_ACK_REPLAYED syncId=$syncId path=$path")
+                                }
+                            }
+                            path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
+                                applyPhoneSettings(DataMapItem.fromDataItem(item).dataMap, "resume")
+                            }
                         }
                     }
                 } catch (error: Exception) {
