@@ -220,10 +220,21 @@ internal object WearDataLayerSync {
         }
     }
 
-    fun acknowledgeSyncItem(context: Context, syncId: String) {
+    /**
+     * ACKs can arrive over MessageClient (fast path) or as a durable DataItem (recovery path).
+     * When a durable ACK URI is supplied, delete that DataItem only after the SQLite outbox
+     * update has been queued on the same serial executor.
+     */
+    fun acknowledgeSyncItem(context: Context, syncId: String, durableAckUri: android.net.Uri? = null) {
         if (syncId.isBlank()) return
-        withStore(context, "acknowledge phone-applied item") { _, store ->
+        withStore(context, "acknowledge phone-applied item") { app, store ->
             store.acknowledgeSyncItem(syncId)
+            if (durableAckUri != null) {
+                Wearable.getDataClient(app).deleteDataItem(durableAckUri)
+                    .addOnFailureListener { error ->
+                        Log.w(TAG, "Could not delete consumed durable ACK item for $syncId.", error)
+                    }
+            }
         }
     }
 
