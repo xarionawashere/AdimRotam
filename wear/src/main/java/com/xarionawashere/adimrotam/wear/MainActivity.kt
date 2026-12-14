@@ -271,6 +271,7 @@ class MainActivity : ComponentActivity() {
                 .addOnFailureListener {
                     phoneConnected = false
                     phoneNodeName = null
+                    phoneWasConnected = false
                 }
         }
     }
