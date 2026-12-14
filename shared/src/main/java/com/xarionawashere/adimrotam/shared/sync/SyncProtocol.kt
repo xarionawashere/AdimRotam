@@ -75,6 +75,11 @@ data class SharedSettings(
     val updatedBy: DeviceSource
 ) {
     fun isValid(): Boolean = dailyGoal in 1_000..100_000 && updatedAtMillis > 0L
+
+    /** Deterministic last-writer-wins comparison; timestamp 0 represents legacy data with no edit time. */
+    fun isNewerThan(current: SharedSettings): Boolean =
+        updatedAtMillis > current.updatedAtMillis ||
+            (updatedAtMillis == current.updatedAtMillis && updatedBy.wireValue > current.updatedBy.wireValue)
 }
 
 /** Cross-device workout identity is a UUID; SQLite row IDs are device-local only. */
