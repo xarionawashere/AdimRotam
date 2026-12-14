@@ -66,11 +66,36 @@ internal fun PhoneWatchStatusScreen() {
         scope.launch {
             refreshing = true
             refreshError = null
-            runCatching { PhoneWatchStatusRepository.refresh(context, probePing) }
-                .onSuccess { snapshot = it }
-                .onFailure { refreshError = it.message ?: "Saat durumu okunamadı." }
-            loading = false
-            refreshing = false
+            try {
+                val firstAttempt = runCatching {
+                    PhoneWatchStatusRepository.refresh(context, probePing)
+                }
+                firstAttempt.onSuccess { snapshot = it }
+                    .onFailure { refreshError = it.message ?: "Saat durumu okunamadı." }
+
+                // PING only requests work from the watch. Give its new DataItem a brief window
+                // to arrive, then re-read it so a manual refresh can clear a stale warning promptly.
+                val firstSnapshot = firstAttempt.getOrNull()
+                if (probePing && firstSnapshot?.connected == true && firstSnapshot.statusStale) {
+                    for (attempt in 0 until 3) {
+                        delay(650L)
+                        val followUp = runCatching {
+                            PhoneWatchStatusRepository.refresh(context, probePing = false)
+                        }
+                        val updated = followUp.getOrNull()
+                        if (updated != null) {
+                            snapshot = updated
+                            if (!updated.statusStale) break
+                        } else {
+                            refreshError = followUp.exceptionOrNull()?.message ?: "Saat durumu yeniden okunamadı."
+                            break
+                        }
+                    }
+                }
+            } finally {
+                loading = false
+                refreshing = false
+            }
         }
     }
 
