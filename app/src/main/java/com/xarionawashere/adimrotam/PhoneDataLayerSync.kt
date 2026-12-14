@@ -62,25 +62,52 @@ internal object PhoneDataLayerSync {
         ) return
         val app = context.applicationContext
         executor.execute {
-            val updatedAt = nextLiveWorkoutRevision()
-            val request = PutDataMapRequest.create(SyncPaths.WORKOUT_METRICS_PREFIX + sessionId).apply {
-                dataMap.putString(SyncDataKeys.SESSION_ID, sessionId)
-                dataMap.putString(SyncDataKeys.SOURCE, DeviceSource.PHONE.wireValue)
-                dataMap.putInt(SyncDataKeys.STEP_COUNT, steps)
-                dataMap.putDouble(SyncDataKeys.DISTANCE_METERS, distanceMeters)
-                dataMap.putLong(SyncDataKeys.DURATION_SECONDS, durationSeconds)
-                dataMap.putBoolean(SyncDataKeys.PAUSED, paused)
-                dataMap.putLong(SyncDataKeys.UPDATED_AT, updatedAt)
-            }.asPutDataRequest().setUrgent()
-            runCatching {
-                Wearable.getDataClient(app).putDataItem(request)
-                    .addOnFailureListener {
-                        Log.w(TAG, "Phone metrics for watch workout $sessionId could not be published.", it)
-                    }
-            }.onFailure {
-                Log.w(TAG, "Phone metrics for watch workout $sessionId could not be queued.", it)
+            publishWorkoutMetricsNow(
+                app, sessionId, steps, distanceMeters, durationSeconds, paused,
+                nextLiveWorkoutRevision(), 0
+            )
+        }
+    }
+
+    private fun publishWorkoutMetricsNow(
+        context: Context,
+        sessionId: String,
+        steps: Int,
+        distanceMeters: Double,
+        durationSeconds: Long,
+        paused: Boolean,
+        updatedAtMillis: Long,
+        attempt: Int
+    ) {
+        val request = PutDataMapRequest.create(SyncPaths.WORKOUT_METRICS_PREFIX + sessionId).apply {
+            dataMap.putString(SyncDataKeys.SESSION_ID, sessionId)
+            dataMap.putString(SyncDataKeys.SOURCE, DeviceSource.PHONE.wireValue)
+            dataMap.putInt(SyncDataKeys.STEP_COUNT, steps)
+            dataMap.putDouble(SyncDataKeys.DISTANCE_METERS, distanceMeters)
+            dataMap.putLong(SyncDataKeys.DURATION_SECONDS, durationSeconds)
+            dataMap.putBoolean(SyncDataKeys.PAUSED, paused)
+            dataMap.putLong(SyncDataKeys.UPDATED_AT, updatedAtMillis)
+        }.asPutDataRequest().setUrgent()
+
+        val retry: (Throwable) -> Unit = { error ->
+            if (attempt < retryDelaysMillis.size) {
+                executor.schedule({
+                    publishWorkoutMetricsNow(
+                        context.applicationContext, sessionId, steps, distanceMeters,
+                        durationSeconds, paused, updatedAtMillis, attempt + 1
+                    )
+                }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
+            } else {
+                PhoneWatchStatusRepository.recordSyncError(
+                    context, "Canlı yürüyüş ölçümü saate aktarılamadı: ${error.message}"
+                )
+                Log.w(TAG, "Phone metrics delivery failed after retries for $sessionId.", error)
             }
         }
+        runCatching {
+            Wearable.getDataClient(context).putDataItem(request)
+                .addOnFailureListener { error -> retry(error) }
+        }.onFailure { error -> retry(error) }
     }
 
     /** Sends an explicit lifecycle command to the paired watch for a watch-owned workout. */
@@ -129,8 +156,13 @@ internal object PhoneDataLayerSync {
         record: SharedWorkoutRecord,
         attempt: Int
     ) {
-        val revision = nextLiveWorkoutRevision(record.updatedAtMillis)
-        val current = record.copy(updatedAtMillis = revision)
+        // Retrying an older DataItem with a fresh timestamp could overtake newer live metrics.
+        // Only the initial send gets a new revision; retries preserve their original ordering.
+        val current = if (attempt == 0) {
+            record.copy(updatedAtMillis = nextLiveWorkoutRevision(record.updatedAtMillis))
+        } else {
+            record
+        }
         val request = PutDataMapRequest.create(SyncPaths.WORKOUT_PREFIX + current.id).apply {
             dataMap.putString(SyncDataKeys.ID, current.id)
             dataMap.putString(SyncDataKeys.SOURCE, current.source.wireValue)

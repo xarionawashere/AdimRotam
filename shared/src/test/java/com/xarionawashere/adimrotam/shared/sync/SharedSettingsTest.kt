@@ -27,4 +27,39 @@ class SharedSettingsTest {
         assertTrue(watch.isNewerThan(phone))
         assertFalse(phone.isNewerThan(watch))
     }
+
+    @Test fun sharedPreferencesTravelAsOneRevision() {
+        val phone = SharedSettings(
+            dailyGoal = 9_000,
+            updatedAtMillis = 1_800_000_000_001L,
+            updatedBy = DeviceSource.PHONE,
+            autoWalkEnabled = true,
+            voiceCoachEnabled = false,
+            profileAge = 34
+        )
+        val watch = SharedSettings(
+            dailyGoal = 8_000,
+            updatedAtMillis = 1_800_000_000_000L,
+            updatedBy = DeviceSource.WATCH,
+            autoWalkEnabled = false,
+            voiceCoachEnabled = true,
+            profileAge = 28
+        )
+
+        assertTrue(phone.isValid())
+        assertTrue(phone.isNewerThan(watch))
+        assertTrue(phone.autoWalkEnabled)
+        assertFalse(phone.voiceCoachEnabled)
+        assertTrue(phone.profileAge == 34)
+    }
+
+    @Test fun invalidProfileAgeIsRejected() {
+        val invalid = SharedSettings(
+            dailyGoal = 8_000,
+            updatedAtMillis = 1_800_000_000_000L,
+            updatedBy = DeviceSource.WATCH,
+            profileAge = 111
+        )
+        assertFalse(invalid.isValid())
+    }
 }

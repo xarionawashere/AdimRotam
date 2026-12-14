@@ -102,15 +102,9 @@ internal fun RouteScreen(
     var originalPoints by remember { mutableStateOf(emptyList<WorkoutTrackPoint>()) }
     var heartSamples by remember { mutableStateOf(emptyList<HeartRateSample>()) }
     var reverse by rememberSaveable { mutableStateOf(false) }
-    var autoWalk by remember(sharedSettings.updatedAtMillis) {
-        mutableStateOf(sharedSettings.autoWalkEnabled)
-    }
-    var voiceCoach by remember(sharedSettings.updatedAtMillis) {
-        mutableStateOf(sharedSettings.voiceCoachEnabled)
-    }
-    var profileAge by remember(sharedSettings.updatedAtMillis) {
-        mutableStateOf(sharedSettings.profileAge)
-    }
+    var autoWalk by remember(sharedSettings) { mutableStateOf(sharedSettings.autoWalkEnabled) }
+    var voiceCoach by remember(sharedSettings) { mutableStateOf(sharedSettings.voiceCoachEnabled) }
+    var profileAge by remember(sharedSettings) { mutableStateOf(sharedSettings.profileAge) }
     var manualHeartRate by rememberSaveable { mutableStateOf("") }
     var showSaveDialog by remember { mutableStateOf(false) }
     var routeName by remember { mutableStateOf("") }

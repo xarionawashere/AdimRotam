@@ -122,19 +122,19 @@ internal class WearDataLayerListenerService : WearableListenerService() {
         if (source != DeviceSource.PHONE) return
 
         val store = WearLocalStore(applicationContext)
+        val local = store.getSharedSettings()
+        val settings = SharedSettings(
+            dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
+            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
+            updatedBy = source,
+            autoWalkEnabled = if (data.containsKey(SyncDataKeys.AUTO_WALK_ENABLED))
+                data.getBoolean(SyncDataKeys.AUTO_WALK_ENABLED) else local.autoWalkEnabled,
+            voiceCoachEnabled = if (data.containsKey(SyncDataKeys.VOICE_COACH_ENABLED))
+                data.getBoolean(SyncDataKeys.VOICE_COACH_ENABLED) else local.voiceCoachEnabled,
+            profileAge = if (data.containsKey(SyncDataKeys.PROFILE_AGE))
+                data.getInt(SyncDataKeys.PROFILE_AGE) else local.profileAge
+        )
         val (changed, current) = try {
-            val local = store.getSharedSettings()
-            val settings = SharedSettings(
-                dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
-                updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
-                updatedBy = source,
-                autoWalkEnabled = if (data.containsKey(SyncDataKeys.AUTO_WALK_ENABLED))
-                    data.getBoolean(SyncDataKeys.AUTO_WALK_ENABLED) else local.autoWalkEnabled,
-                voiceCoachEnabled = if (data.containsKey(SyncDataKeys.VOICE_COACH_ENABLED))
-                    data.getBoolean(SyncDataKeys.VOICE_COACH_ENABLED) else local.voiceCoachEnabled,
-                profileAge = if (data.containsKey(SyncDataKeys.PROFILE_AGE))
-                    data.getInt(SyncDataKeys.PROFILE_AGE) else local.profileAge
-            )
             store.applySharedSettings(settings) to store.getSharedSettings()
         } finally {
             store.close()
