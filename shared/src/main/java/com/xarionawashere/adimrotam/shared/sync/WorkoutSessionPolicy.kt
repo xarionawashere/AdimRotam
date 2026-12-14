@@ -34,4 +34,20 @@ object WorkoutSessionPolicy {
         val activeSince = activeSinceMillis ?: return false
         return pointTimeMillis >= activeSince
     }
+
+    /** Live workout count follows the same pause accounting as the finished watch summary. */
+    fun visibleSessionSteps(
+        isActive: Boolean,
+        isPaused: Boolean,
+        lastSteps: Int,
+        accumulatedSteps: Int,
+        segmentStartSteps: Int,
+        currentSteps: Int
+    ): Int {
+        if (!isActive) return lastSteps.coerceAtLeast(0)
+        if (isPaused) return accumulatedSteps.coerceAtLeast(0)
+        val currentSegment = (currentSteps.toLong() - segmentStartSteps.toLong()).coerceAtLeast(0L)
+        return (accumulatedSteps.coerceAtLeast(0).toLong() + currentSegment)
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
 }
