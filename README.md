@@ -40,7 +40,7 @@ Durumlar uygulama kaynak koduna göre verilmiştir. **Uygulandı**, temel kod yo
 | Telefon | Günlük hedef ve haftalık görünüm | **Uygulandı** | Hedef varsayılan olarak 8.000 adımdır; kullanıcı değiştirebilir. Son 7 günün özeti gösterilir. |
 | Telefon | İstatistikler | **Uygulandı** | Son 7, 30 ve 90 gün için toplam, ortalama, hedef başarısı ve kişisel adım rekoru. |
 | Telefon | Arka plan adım takibi | **Kısmen uygulandı** | Foreground service ve kalıcı bildirim kullanılır. Pil optimizasyonu ve servis davranışı üreticiye göre değişebilir. |
-| Telefon | Yürüyüş oturumları | **Uygulandı** | Başlatma, duraklatma, devam ettirme ve bitirme; oturumun adım, süre ve özet bilgileri yerelde kaydedilir. |
+| Telefon | Yürüyüş oturumları | **Kısmen uygulandı** | Başlatma/duraklatma/devam/bitirme yereldir. Kümülatif sensör aralığı oturum başlangıcı veya devam ettirme sınırını kesiyorsa o aralık oturum adımına yazılmaz; gecikmiş GPS noktaları aktif bölüm başlangıcından önceyse reddedilir. Gerçek sensör ve GPS akışı fiziksel cihazda doğrulanmalıdır. |
 | Telefon | GPS rota kaydı | **Kısmen uygulandı** | Yürüyüş sırasında izin ve konum sağlayıcısı uygunsa GPS noktaları kaydedilir. GPS olmadan oturumun süresi ve adımları yine takip edilebilir; rota/mesafe eksik kalabilir. |
 | Telefon | Rota ekranı | **Uygulandı** | Kaydedilen rotanın noktaları otomatik görünüme sığdırılır; sürükleme/yakınlaştırma ve tek dokunuşla tekrar sığdırma vardır. Boş veya tek noktalı rotaya açıklayıcı durum gösterilir. Adım adım navigasyon servisi değildir. |
 | Telefon | Çevrimdışı harita paketi | **Kısmen uygulandı** | Kullanıcının seçtiği raster `.mbtiles` dosyası içe alınır ve cihazda saklanır. Vektör/PBF MBTiles desteği veya harita indirme servisi yoktur. |
@@ -54,11 +54,11 @@ Durumlar uygulama kaynak koduna göre verilmiştir. **Uygulandı**, temel kod yo
 | Telefon | Ana ekran widget'ı | **Kısmen uygulandı** | Adım sayısı, hedef ve ilerleme gösterilir; hedef değişince widget hemen yenilenir. Yerel veri okunamazsa çökme yerine açıklayıcı durum gösterilir. Farklı launcher boyutları ve üretici davranışları gerçek cihazlarda sınanmalıdır. |
 | Telefon | Otomatik yürüyüş algılama | **Kısmen uygulandı** | Adım takip hizmeti çalışırken 2 dakika içinde en az 45 adım görülmesi oturum başlatabilir. Eşik tabanlıdır ve yanlış pozitif üretebilir. |
 | Telefon | Çevrimdışı sesli koçluk | **Kısmen uygulandı** | Kilometre başına konuşma için cihazda ağ gerektirmeyen Türkçe TTS sesi bulunmalıdır. Böyle bir ses yoksa çevrimiçi sese geçilmez. |
-| Telefon + saat | Adım ve hedef eşitlemesi | **Kısmen uygulandı** | Wearable Data Layer üzerinden adım örnek aralıkları ve günlük hedef iki yönde aktarılır. Saatin yerel örnekleri yenileme isteğiyle yeniden gönderilebilir; aynı gün geriye dönük örnekler, mevcut telefon günlük toplamında eski/yerel bir temel yoksa tamamlanır. Çakışan örnekler ortak birleştirme kuralıyla ele alınır; fiziksel cihazlarla uçtan uca doğrulama gerekir. |
-| Telefon | Saat durumu ekranı | **Kısmen uygulandı** | Son durum raporunun yaşı 5 dakikayı aşarsa açıkça eski olarak işaretlenir. Yenileme PING/PONG kontrolünü ve saatte saklanan adım örneklerinin yeniden gönderilmesini tetikler. “Son aktarım” yalnızca adım/hedef verisi işlendiğinde güncellenir; saatte adım olup telefon toplamı 0 ise uyarı gösterilir. Pil, hedef alanları ve kopma/yeniden bağlanma davranışı gerçek cihaz testi gerektirir. |
+| Telefon + saat | Adım ve hedef eşitlemesi | **Kısmen uygulandı** | Wearable Data Layer üzerinden aralık örnekleri ve günlük hedef iki yönde aktarılır. Saat, bilek durumu açıkça “saat bilekte değil” demiyorsa çakışan aralıkta önceliklidir; telefon yalnızca saatin veri vermediği zaman aralıklarını tamamlar. Yinelenen örnekler çift sayılmaz, replay yerel kayıtlardan yapılır ve hedef son yazılan zaman damgasına göre uzlaştırılır. Fiziksel aktarım hâlâ doğrulanmalıdır. Geçici imza kullanılıyorsa iki cihaz APK'sı aynı Actions çalıştırmasından kurulmalıdır. |
+| Telefon | Saat durumu ekranı | **Kısmen uygulandı** | Son durum raporunun yaşı 5 dakikayı aşarsa eski olarak gösterilir. Yenileme PING/PONG kontrolünü ve saatte saklanan örneklerin tekrar gönderilmesini ister. “Son aktarım”, örnek gerçekten eklendiğinde veya hedef değişikliği uygulandığında güncellenir; salt PING ya da yinelenen kayıt aktarım zamanı gibi gösterilmez. Pil, hedef alanları ve kopma/yeniden bağlanma davranışı gerçek cihaz testi gerektirir. |
 | Wear OS | Pasif adım toplama | **Kısmen uygulandı** | Health Services kullanılır; saat desteği, etkinlik tanıma izni ve sistem servisinin çalışması gerekir. Destek/izin hataları durum olarak kaydedilir. |
 | Wear OS | Beş sayfalı arayüz | **Uygulandı** | Adımlar, Aktif Yürüyüş, Bugün, Saat Durumu ve Günlük Hedef sayfaları; koyu tema, hedef halkası ve AdımRotam vektör logosu. Farklı ekranlarda kullanılabilirlik testi gerekir. |
-| Wear OS | Saatte yürüyüş oturumu | **Kısmen uygulandı** | Saat üzerinde başlatma, duraklatma/devam ve bitirme ile süre/adım özeti yerel tutulur. Bu oturum GPS rotası olarak kaydedilmez ve tam yürüyüş kaydı telefona aktarılmaz. |
+| Wear OS | Saatte yürüyüş oturumu | **Kısmen uygulandı** | Saatte başlatma, duraklatma/devam ve bitirme ile süre/adım özeti yerel tutulur; duraklatma aralığındaki adımlar oturum özetine eklenmez ve çakışan saat örnekleri ham toplamı şişirmez. Oturum GPS rotası olarak kaydedilmez ve tam yürüyüş kaydı telefona aktarılmaz. |
 
 ### Bu sürümde bulunmayanlar
 
@@ -143,7 +143,7 @@ CI'da kalıcı imza kullanmak için GitHub deposunun **Settings → Secrets and 
 - `ADIMROTAM_DEBUG_KEY_ALIAS`: anahtar alias'ı.
 - `ADIMROTAM_DEBUG_KEY_PASSWORD`: anahtar parolası.
 
-Aynı keystore hem telefon hem Wear OS APK'sını imzalar. Anahtar gizli tutulmalı ve yedeklenmelidir. Secret'lar tanımlı değilse CI yine test/lint/derleme yapar; APK'lar `temporary-signing` adıyla yüklenir ve mevcut kurulumu güncelleyemeyebilir.
+Aynı keystore hem telefon hem Wear OS APK'sını imzalar. Anahtar gizli tutulmalı ve yedeklenmelidir. Secret'lar tanımlı değilse CI yine test/lint/derleme yapar; APK'lar `temporary-signing` adıyla yüklenir ve mevcut kurulumu güncelleyemeyebilir. Geçici imzada aynı workflow run içindeki iki APK birbiriyle eşleşir; farklı run'lardan alınan geçici imzalı telefon/saat APK'ları farklı sertifikalara sahip olabilir ve Data Layer senkronu kuramayabilir. Senkron testi için iki APK'yı aynı run'dan seç.
 
 **Önemli geçiş sınırı:** Mevcut telefondaki uygulama, artık elimizde olmayan önceki bir CI anahtarıyla imzalandıysa yeni bir anahtar onu güncelleyemez. Mevcut kurulumu imzalayan orijinal keystore bulunursa aynı anahtarla devam edilebilir. Bulunamıyorsa Android'in imza doğrulaması nedeniyle bir defaya mahsus kaldırıp yeniden kurmak gerekir. Kaldırmadan önce veri kaybını önlemek için uygulamanın yerel JSON yedeğini dışa aktarın. Bu geçişten sonra kalıcı keystore ile üretilen APK'lar aynı imzayla güncellenebilir.
 
@@ -152,7 +152,7 @@ Aynı keystore hem telefon hem Wear OS APK'sını imzalar. Anahtar gizli tutulma
 
 APK'lar Actions çalıştırmasının **Artifacts** bölümünde 14 gün saklanır. Bunlar test/debug paketleridir; yayınlanmaya hazır release paketleri değildir. Saat APK'sı uyumlu Wear OS cihazına kurulmalıdır.
 
-Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkları ve gün değişimi, güvenli aynı-gün saat örneği geriye doldurma politikası, GPS sıçrama filtresi, rota/tempo/irtifa analizi, nabız bölgesi doğrulaması, telefon-saat adım örneği birleştirme mantığı ve yerel yedek dosyası boyut sınırını kapsar. GPX XML ayrıştırması Android platform parser'ına bağlıdır; farklı sağlayıcılardan dosyalar gerçek cihaz kontrol listesinde ayrıca sınanmalıdır. CI gerçek donanım davranışını doğrulayamaz.
+Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkları ve gün değişimi, güvenli aynı-gün saat örneği geriye doldurma politikası, GPS sıçrama filtresi, rota/tempo/irtifa analizi, nabız bölgesi doğrulaması, saat öncelikli telefon-saat örnek birleştirmesi, başlangıç/yeniden başlama sınırını kesen adım aralıklarının oturumdan çıkarılması, gecikmiş GPS noktalarının reddi ve yerel yedek dosyası boyut sınırını kapsar. GPX XML ayrıştırması Android platform parser'ına bağlıdır; farklı sağlayıcılardan dosyalar gerçek cihaz kontrol listesinde ayrıca sınanmalıdır. CI gerçek donanım davranışını doğrulayamaz.
 
 ## Bilinen sınırlar ve sonraki işler
 
@@ -169,12 +169,13 @@ Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkl
 - [ ] Konum iznini reddederek veya GPS'i kapatarak yürüyüşün çökmeden devam ettiğini; GPS geri açıldığında yeni rota noktalarının gelmesini doğrula.
 - [ ] Uygulama sürecini sistemden sonlandırıp yeniden aç; kayıt/servis durumu tutarlı mı ve çift takip oluşuyor mu kontrol et.
 - [ ] Track Back'i en az iki noktası olan rota, tek nokta ve boş rota ile dene; ters yön işaretlerini, sığdırmayı ve rota seçince eski yakınlaştırmanın taşınmadığını kontrol et.
-- [ ] Yürüyüşü başlat, duraklat, devam ettir ve bitir; süre, adım, GPS noktası ve geçmiş kaydını karşılaştır.
+- [ ] Yürüyüşü başlat, duraklat, devam ettir ve bitir; oturum öncesinde/sonrasında atılan adımların ve duraklatma sırasında atılan adımların oturum toplamına girmediğini doğrula. GPS sağlayıcısı eski bir nokta teslim ederse rota mesafesine eklenmediğini de kontrol et.
 - [ ] GPX sınırlarını gerçek cihazda doğrula: bozuk dosya reddedilsin, 20 MiB ve 100.000 nokta üstü dosya açık hata versin; track/route/waypoint önceliği beklenen rotayı oluştursun.
 - [ ] JSON yedeği için geçerli, bozuk, eksik tablo/alan, tekrar eden ID, aşırı kayıt ve 50 MiB üstü dosyayı dene; başarısız restore sonrasında eski kayıtların korunduğunu kontrol et.
 - [ ] Widget'ı farklı boyutlarda ve en az iki launcher'da ekle; hedef değişikliğinin anında yansıdığını ve yerel veri okunamadığında widget'ın hata durumu gösterdiğini doğrula.
 - [ ] Wear OS'ta etkinlik tanıma izni, Health Services desteği, yeniden başlatma ve ambient ekran durumlarını dene.
-- [ ] Telefon hedefini değiştir, ardından saat hedefini ayrı olarak değiştir; her iki yönün de aynı değere uzlaştığını ve eski çevrimdışı hedefin yeni hedefi ezmediğini kontrol et.
-- [ ] İki cihazda adım sayımı aynı anda çalışırken günlük toplamın iki katına çıkmadığını dene.
+- [ ] Telefon hedefini değiştir, ardından saat hedefini ayrı olarak değiştir; her iki yönün de aynı değere uzlaştığını ve eski çevrimdışı hedefin yeni hedefi ezmediğini kontrol et. 100.000 adım hedef sınırının iki cihazda da aynı uygulandığını da doğrula.
+- [ ] İki cihazda adım sayımı aynı anda çalışırken günlük toplamın iki katına çıkmadığını; aynı aralıkta saat örneğinin öncelikli olduğunu ve telefon örneğinin yalnızca boş zaman aralıklarını doldurduğunu dene.
+- [ ] Senkron testinde telefon ve Wear OS APK'larını aynı GitHub Actions run'ından kur; farklı run'lardan gelen geçici imzalı APK'ları karıştırma.
 - [ ] Saat durumu ekranında pil/şarj, son rapor, hedef uyumu ve PING/PONG ölçümünü gerçek saatte doğrula; rapor 5 dakikadan eskiyken uyarı gösterildiğini ve Yenile'nin hem yeni durum raporu hem de saklanan adım örneklerini istediğini kontrol et.
 - [ ] Telefon-saat bağlantısını kesip yeniden kur; son raporun eski/yenilendi durumlarını, günlük hedefin iki yönde uzlaşmasını ve aynı anda iki cihaz adım sayarken birleşik toplamı karşılaştır.
