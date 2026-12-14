@@ -262,7 +262,7 @@ internal object WearDataLayerSync {
             if (waitMillis > 0L) continue
             try {
                 putPendingItem(context, item)
-                Log.d(TAG, "Sent DataItem for ${item.kind}; waiting for phone ACK (${item.id}).")
+                Log.i(TAG, "DL_SEND_OK kind=${item.kind} syncId=${item.id}; DataClient putDataItem completed, waiting for phone ACK.")
             } catch (error: Exception) {
                 Log.w(TAG, "DataItem send failed; item remains queued (${item.id}).", error)
             } finally {
@@ -359,7 +359,8 @@ internal object WearDataLayerSync {
             }
             else -> error("Unsupported Wear outbox kind: ${item.kind}")
         }
-        Tasks.await(Wearable.getDataClient(context).putDataItem(request), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        val result = Tasks.await(Wearable.getDataClient(context).putDataItem(request), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        Log.i(TAG, "DL_DATAITEM_PUT_OK kind=${item.kind} path=${request.uri.path} syncId=${item.id} uri=${result.uri}")
     }
 
     private fun PutDataMapRequest.attachEnvelope(item: PendingSyncItem, localNodeId: String?) {
