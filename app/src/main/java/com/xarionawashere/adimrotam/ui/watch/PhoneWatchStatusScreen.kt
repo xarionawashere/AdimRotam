@@ -76,7 +76,7 @@ internal fun PhoneWatchStatusScreen() {
                 // PING only requests work from the watch. Give its new DataItem a brief window
                 // to arrive, then re-read it so a manual refresh can clear a stale warning promptly.
                 val firstSnapshot = firstAttempt.getOrNull()
-                if (probePing && firstSnapshot?.connected == true && firstSnapshot.statusStale) {
+                if (probePing && firstSnapshot != null && firstSnapshot.connected && firstSnapshot.statusStale) {
                     for (attempt in 0 until 3) {
                         delay(650L)
                         val followUp = runCatching {
