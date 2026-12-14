@@ -103,7 +103,9 @@ internal fun PhoneWatchStatusScreen() {
         refresh(probePing = true)
         while (true) {
             delay(15_000L)
-            if (!refreshing) refresh(probePing = false)
+            // If a paired watch reconnects while this screen stays open, request a new
+            // snapshot instead of waiting for the next step or goal change to publish one.
+            if (!refreshing) refresh(probePing = snapshot?.statusStale != false)
         }
     }
 
