@@ -54,11 +54,11 @@ Durumlar uygulama kaynak koduna göre verilmiştir. **Uygulandı**, temel kod yo
 | Telefon | Ana ekran widget'ı | **Kısmen uygulandı** | Adım sayısı, hedef ve ilerleme gösterilir; hedef değişince widget hemen yenilenir. Yerel veri okunamazsa çökme yerine açıklayıcı durum gösterilir. Farklı launcher boyutları ve üretici davranışları gerçek cihazlarda sınanmalıdır. |
 | Telefon | Otomatik yürüyüş algılama | **Kısmen uygulandı** | Adım takip hizmeti çalışırken 2 dakika içinde en az 45 adım görülmesi oturum başlatabilir. Eşik tabanlıdır ve yanlış pozitif üretebilir. |
 | Telefon | Çevrimdışı sesli koçluk | **Kısmen uygulandı** | Kilometre başına konuşma için cihazda ağ gerektirmeyen Türkçe TTS sesi bulunmalıdır. Böyle bir ses yoksa çevrimiçi sese geçilmez. |
-| Telefon + saat | Adım, hedef ve saat yürüyüşü eşitlemesi | **Kısmen uygulandı** | Wearable Data Layer üzerinden adım aralıkları ve günlük hedef iki yönde aktarılır. Bilinmeyen bilek durumu saati öncelikten düşürmez; telefon örnekleri boş zaman aralıklarını tamamlar. Tamamlanan saat yürüyüşü UUID tabanlı yerel outbox'tan telefon geçmişine aktarılır; aynı UUID tekrar eklenmez. Hedef son yazılan zaman damgasına göre uzlaştırılır. Gerçek cihazla uçtan uca doğrulama gerekir. Geçici imza kullanılıyorsa iki cihaz APK'sı aynı Actions çalıştırmasından kurulmalıdır. |
+| Telefon + saat | Adım, hedef ve saat yürüyüşü eşitlemesi | **Kısmen uygulandı** | Wearable Data Layer üzerinden adım aralıkları ve günlük hedef iki yönde aktarılır. Bilinmeyen bilek durumu saati öncelikten düşürmez; telefon örnekleri boş zaman aralıklarını tamamlar. Aktif saat yürüyüşü adım aralıkları ve canlı özetleri telefona gönderir; tamamlanan özet UUID tabanlı yerel outbox'tan yeniden denenir ve aynı yürüyüş kaydı güncellenir. Hedef son yazılan zaman damgasına göre uzlaştırılır. Gerçek cihazla uçtan uca doğrulama gerekir. Geçici imza kullanılıyorsa iki cihaz APK'sı aynı Actions çalıştırmasından kurulmalıdır. |
 | Telefon | Saat durumu ekranı | **Kısmen uygulandı** | Son durum raporunun yaşı 5 dakikayı aşarsa eski olarak gösterilir. Yenileme PING/PONG kontrolünü ve saatte saklanan örneklerin tekrar gönderilmesini ister. “Son aktarım”, adım örneği/alıştırma özeti gerçekten eklendiğinde veya hedef değişikliği uygulandığında güncellenir; salt PING ya da yinelenen kayıt aktarım zamanı gibi gösterilmez. Pil, hedef alanları ve kopma/yeniden bağlanma davranışı gerçek cihaz testi gerektirir. |
 | Wear OS | Pasif adım toplama | **Kısmen uygulandı** | Health Services kullanılır; saat desteği, etkinlik tanıma izni ve sistem servisinin çalışması gerekir. Destek/izin hataları durum olarak kaydedilir. |
 | Wear OS | Beş sayfalı arayüz | **Uygulandı** | Adımlar, Aktif Yürüyüş, Bugün, Saat Durumu ve Günlük Hedef sayfaları; koyu tema, hedef halkası ve AdımRotam vektör logosu. Farklı ekranlarda kullanılabilirlik testi gerekir. |
-| Wear OS | Saatte yürüyüş oturumu | **Kısmen uygulandı** | Saatte başlatma, duraklatma/devam ve bitirme; duraklatma adımları dışarıda tutulan süre/adım/kalori özeti vardır. Tamamlanan özet yerel outbox'ta saklanır ve telefondaki yürüyüş geçmişine aktarılır. Saatte GPS rotası kaydedilmediği için saat kaynaklı kayıtta mesafe 0 gösterilir ve GPS izi olmadığı not edilir. Gerçek cihazda tekrar bağlantı ve tekrar gönderim testi gerekir. |
+| Wear OS | Saatte yürüyüş oturumu | **Kısmen uygulandı** | Health Services ExerciseClient ve foreground service ile adım, süre ve mesafe oturum boyunca izlenir; GPS izni varsa GPS, yoksa adım tabanlı mesafe kullanılır. Canlı özet telefona aktarılır; biten kayıt kalıcı kuyrukta ACK bekler. Saatte rota noktaları saklanmaz. Gerçek cihazda ekran kapalı/ambient, GPS, kopma ve tekrar bağlantı davranışı sınanmalıdır. |
 
 ### Bu sürümde bulunmayanlar
 
@@ -76,7 +76,7 @@ Proje üç Gradle modülüne ayrılmıştır:
 |---|---|
 | `app` | Telefon arayüzü, adım takip servisi, yürüyüş/GPS kaydı, yerel veritabanı, rota araçları, widget, yedekleme ve saat durumu ekranı. |
 | `shared` | Telefon ve saatin kullandığı adım örneği modeli, senkronizasyon yolları/veri anahtarları ve çakışan adım aralıklarını birleştirme kuralı. |
-| `wear` | Wear OS arayüzü, Health Services pasif adım dinleyicisi, saat veritabanı, saat yürüyüş oturumu ve durum raporlayıcısı. |
+| `wear` | Wear OS arayüzü, Health Services pasif adım dinleyicisi ve aktif ExerciseClient yürüyüş kaydedicisi, saat veritabanı, saat yürüyüş oturumu ve durum raporlayıcısı. |
 
 **Temel bileşenler**
 

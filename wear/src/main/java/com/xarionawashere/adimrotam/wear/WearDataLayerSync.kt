@@ -65,6 +65,63 @@ internal object WearDataLayerSync {
         }
     }
 
+    /** Low-latency active-session snapshot; the completed record remains in the ACKed outbox. */
+    fun publishLiveWorkoutRecord(context: Context, record: SharedWorkoutRecord) {
+        if (!record.isValid() || record.source != DeviceSource.WATCH || record.status != "IN_PROGRESS") return
+        val app = context.applicationContext
+        executor.execute {
+            runCatching {
+                val path = SyncPaths.WORKOUT_PREFIX + record.id
+                val request = PutDataMapRequest.create(path).apply {
+                    dataMap.putString(SyncDataKeys.ID, record.id)
+                    dataMap.putString(SyncDataKeys.SOURCE, record.source.wireValue)
+                    dataMap.putLong(SyncDataKeys.START_TIME, record.startedAtMillis)
+                    dataMap.putLong(SyncDataKeys.END_TIME, 0L)
+                    dataMap.putLong(SyncDataKeys.DURATION_SECONDS, record.durationSeconds)
+                    dataMap.putDouble(SyncDataKeys.DISTANCE_METERS, record.distanceMeters)
+                    dataMap.putInt(SyncDataKeys.STEP_COUNT, record.steps)
+                    dataMap.putInt(SyncDataKeys.CALORIES, record.calories)
+                    dataMap.putString(SyncDataKeys.STATUS, record.status)
+                    dataMap.putLong(SyncDataKeys.UPDATED_AT, record.updatedAtMillis)
+                    dataMap.putString(SyncDataKeys.SYNC_ID, record.syncId())
+                    dataMap.putString(SyncDataKeys.ORIGIN_NODE_ID, resolveLocalNodeId(app).orEmpty())
+                    dataMap.putLong(SyncDataKeys.TRANSFER_REVISION, System.currentTimeMillis())
+                }.asPutDataRequest().setUrgent()
+                Tasks.await(Wearable.getDataClient(app).putDataItem(request), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }.onFailure {
+                Log.w(TAG, "Live workout update failed; the next update or final outbox record will recover it.", it)
+            }
+        }
+    }
+
+    /** Low-latency snapshot for the phone's active-workout screen; final records still use ACKed outbox. */
+    fun publishLiveWorkoutRecord(context: Context, record: SharedWorkoutRecord) {
+        if (!record.isValid() || record.source != DeviceSource.WATCH || record.status != "IN_PROGRESS") return
+        val app = context.applicationContext
+        executor.execute {
+            runCatching {
+                val localNodeId = resolveLocalNodeId(app)
+                val path = SyncPaths.WORKOUT_PREFIX + record.id
+                val request = PutDataMapRequest.create(path).apply {
+                    dataMap.putString(SyncDataKeys.ID, record.id)
+                    dataMap.putString(SyncDataKeys.SOURCE, record.source.wireValue)
+                    dataMap.putLong(SyncDataKeys.START_TIME, record.startedAtMillis)
+                    dataMap.putLong(SyncDataKeys.END_TIME, 0L)
+                    dataMap.putLong(SyncDataKeys.DURATION_SECONDS, record.durationSeconds)
+                    dataMap.putDouble(SyncDataKeys.DISTANCE_METERS, record.distanceMeters)
+                    dataMap.putInt(SyncDataKeys.STEP_COUNT, record.steps)
+                    dataMap.putInt(SyncDataKeys.CALORIES, record.calories)
+                    dataMap.putString(SyncDataKeys.STATUS, record.status)
+                    dataMap.putLong(SyncDataKeys.UPDATED_AT, record.updatedAtMillis)
+                    dataMap.putString(SyncDataKeys.SYNC_ID, record.syncId())
+                    dataMap.putString(SyncDataKeys.ORIGIN_NODE_ID, localNodeId.orEmpty())
+                    dataMap.putLong(SyncDataKeys.TRANSFER_REVISION, System.currentTimeMillis())
+                }.asPutDataRequest().setUrgent()
+                Tasks.await(Wearable.getDataClient(app).putDataItem(request), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }.onFailure { Log.w(TAG, "Live workout update could not reach phone; next update or final outbox record will retry.", it) }
+        }
+    }
+
     fun publishLocalState(context: Context, force: Boolean = false) {
         if (force) {
             synchronized(this) {

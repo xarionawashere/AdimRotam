@@ -101,28 +101,32 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
         val id = data.getString(SyncDataKeys.ID) ?: return
         val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) ?: return
         if (source != DeviceSource.WATCH) return
+        val status = data.getString(SyncDataKeys.STATUS) ?: return
+        val endedAt = data.getLong(SyncDataKeys.END_TIME).takeIf { it > 0L }
         val record = SharedWorkoutRecord(
             id = id,
             source = source,
             startedAtMillis = data.getLong(SyncDataKeys.START_TIME),
-            endedAtMillis = data.getLong(SyncDataKeys.END_TIME),
+            endedAtMillis = endedAt,
             durationSeconds = data.getLong(SyncDataKeys.DURATION_SECONDS),
             distanceMeters = data.getDouble(SyncDataKeys.DISTANCE_METERS),
             steps = data.getInt(SyncDataKeys.STEP_COUNT),
             calories = data.getInt(SyncDataKeys.CALORIES),
-            status = data.getString(SyncDataKeys.STATUS) ?: return,
+            status = status,
             updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT)
         )
-        if (!record.isValid() || record.status != "COMPLETED") return
+        if (!record.isValid()) return
         val store = LocalFitnessStore(applicationContext)
         val inserted = try { store.addSyncedWorkout(record) } finally { store.close() }
         if (inserted) {
             PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
             notifyPhoneDataChanged()
         }
-        // addSyncedWorkout(false) means this UUID is already present; duplicates are safe to ACK.
+        // Each live snapshot upserts the same UUID; stale revisions are safely ignored.
         val syncId = data.getString(SyncDataKeys.SYNC_ID)?.takeIf { it.isNotBlank() } ?: "workout:$id"
-        sendAcknowledgement(item, data.getString(SyncDataKeys.ORIGIN_NODE_ID), syncId)
+        if (record.status == "COMPLETED") {
+            sendAcknowledgement(item, data.getString(SyncDataKeys.ORIGIN_NODE_ID), syncId)
+        }
     }
 
     private fun handleDailyGoal(item: DataItem, data: DataMap) {

@@ -69,7 +69,8 @@ internal class LocalFitnessStore(context: Context) :
                 status TEXT NOT NULL DEFAULT 'IN_PROGRESS',
                 is_paused INTEGER NOT NULL DEFAULT 0,
                 note TEXT,
-                wear_workout_id TEXT
+                wear_workout_id TEXT,
+                wear_updated_at INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -175,7 +176,8 @@ internal class LocalFitnessStore(context: Context) :
             db.execSQL("ALTER TABLE workouts ADD COLUMN wear_workout_id TEXT")
             db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_workouts_wear_workout_id ON workouts(wear_workout_id)")
         }
-        if (newVersion > 4) {
+        if (oldVersion < 5) db.execSQL("ALTER TABLE workouts ADD COLUMN wear_updated_at INTEGER NOT NULL DEFAULT 0")
+        if (newVersion > 5) {
             throw IllegalStateException("Missing local database migration from version $oldVersion to $newVersion")
         }
     }
@@ -454,36 +456,41 @@ internal class LocalFitnessStore(context: Context) :
     }
 
     // ---- Workout lifecycle and GPS track points ----
-    /** Inserts a completed watch workout once. The UUID, not the device-local row ID, is shared. */
+    /** Upserts phone-visible watch workout state by its shared UUID, rejecting stale snapshots. */
     fun addSyncedWorkout(record: SharedWorkoutRecord): Boolean {
-        if (!record.isValid() || record.source != DeviceSource.WATCH ||
-            record.status != WorkoutSummary.STATUS_COMPLETED || record.endedAtMillis == null
-        ) return false
+        if (!record.isValid() || record.source != DeviceSource.WATCH) return false
         val db = writableDatabase
         db.beginTransaction()
         try {
-            val exists = db.query(
-                "workouts", arrayOf("id"), "wear_workout_id = ?", arrayOf(record.id),
+            val existing = db.query(
+                "workouts", arrayOf("id", "wear_updated_at"), "wear_workout_id = ?", arrayOf(record.id),
                 null, null, null, "1"
-            ).use { it.moveToFirst() }
-            if (exists) return false
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) to cursor.getLong(1) else null }
+            if (existing != null && record.updatedAtMillis <= existing.second) return false
             val values = ContentValues().apply {
                 put("started_at", record.startedAtMillis)
                 put("ended_at", record.endedAtMillis)
                 put("duration_seconds", record.durationSeconds)
-                putNull("active_since")
+                if (record.status == WorkoutSummary.STATUS_IN_PROGRESS) put("active_since", record.startedAtMillis)
+                else putNull("active_since")
                 put("distance_meters", record.distanceMeters)
                 put("steps", record.steps)
                 put("calories", record.calories)
-                put("status", WorkoutSummary.STATUS_COMPLETED)
-                put("is_paused", 1)
-                put("note", "Wear OS yürüyüşü · GPS rotası kaydedilmedi")
+                put("status", record.status)
+                put("is_paused", if (record.status == WorkoutSummary.STATUS_IN_PROGRESS) 0 else 1)
+                put("note", if (record.distanceMeters > 0.0) "Wear OS yürüyüşü · rota noktaları saatte saklanmadı"
+                    else "Wear OS yürüyüşü · mesafe adım verisinden tahmin edildi")
                 put("wear_workout_id", record.id)
+                put("wear_updated_at", record.updatedAtMillis)
             }
-            val inserted = db.insertWithOnConflict(
-                "workouts", null, values, SQLiteDatabase.CONFLICT_IGNORE
-            ) != -1L
-            if (!inserted) return false
+            if (existing != null) {
+                db.update("workouts", values, "id = ?", arrayOf(existing.first.toString()))
+            } else {
+                val inserted = db.insertWithOnConflict(
+                    "workouts", null, values, SQLiteDatabase.CONFLICT_IGNORE
+                ) != -1L
+                if (!inserted) return false
+            }
             db.setTransactionSuccessful()
             return true
         } finally {
@@ -1149,7 +1156,7 @@ internal class LocalFitnessStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "adimrotam_local.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 5
         private const val PREFERENCES_NAME = "adimrotam_preferences"
         private const val KEY_DAILY_GOAL = "daily_step_goal"
         private const val KEY_DAILY_GOAL_UPDATED_AT = "daily_step_goal_updated_at"
@@ -1191,7 +1198,7 @@ internal class LocalFitnessStore(context: Context) :
             "daily_steps" to setOf("day_key", "steps", "updated_at"),
             "workouts" to setOf(
                 "id", "started_at", "ended_at", "duration_seconds", "active_since",
-                "distance_meters", "steps", "calories", "status", "is_paused", "note", "wear_workout_id"
+                "distance_meters", "steps", "calories", "status", "is_paused", "note", "wear_workout_id", "wear_updated_at"
             ),
             "track_points" to setOf(
                 "id", "workout_id", "timestamp", "latitude", "longitude", "accuracy_meters",
@@ -1209,7 +1216,7 @@ internal class LocalFitnessStore(context: Context) :
         )
         private val BACKUP_INTEGER_COLUMNS = mapOf(
             "daily_steps" to setOf("steps", "updated_at"),
-            "workouts" to setOf("id", "started_at", "ended_at", "duration_seconds", "active_since", "steps", "calories", "is_paused"),
+            "workouts" to setOf("id", "started_at", "ended_at", "duration_seconds", "active_since", "steps", "calories", "is_paused", "wear_updated_at"),
             "track_points" to setOf("id", "workout_id", "timestamp"),
             "workout_samples" to setOf("id", "workout_id", "timestamp", "heart_rate_bpm"),
             "favorite_routes" to setOf("id", "created_at", "source_workout_id"),

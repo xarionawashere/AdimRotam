@@ -18,7 +18,9 @@ internal data class WatchWalkSession(
     val lastDurationSeconds: Long,
     val lastCalories: Int,
     val accumulatedSteps: Int = 0,
-    val segmentStartSteps: Int = 0
+    val segmentStartSteps: Int = 0,
+    val currentExerciseSteps: Int = 0,
+    val currentDistanceMeters: Double = 0.0
 )
 
 internal class WearWorkoutSessionStore(context: Context) {
@@ -35,7 +37,9 @@ internal class WearWorkoutSessionStore(context: Context) {
         lastDurationSeconds = prefs.getLong(KEY_LAST_DURATION, 0L),
         lastCalories = prefs.getInt(KEY_LAST_CALORIES, 0),
         accumulatedSteps = prefs.getInt(KEY_ACCUMULATED_STEPS, 0).coerceAtLeast(0),
-        segmentStartSteps = prefs.getInt(KEY_SEGMENT_START_STEPS, prefs.getInt(KEY_START_STEPS, 0))
+        segmentStartSteps = prefs.getInt(KEY_SEGMENT_START_STEPS, prefs.getInt(KEY_START_STEPS, 0)),
+        currentExerciseSteps = prefs.getInt(KEY_EXERCISE_STEPS, 0).coerceAtLeast(0),
+        currentDistanceMeters = prefs.getFloat(KEY_EXERCISE_DISTANCE, 0f).toDouble().coerceAtLeast(0.0)
     )
 
     fun start(currentSteps: Int, now: Long = System.currentTimeMillis()) {
@@ -49,7 +53,48 @@ internal class WearWorkoutSessionStore(context: Context) {
             .putInt(KEY_START_STEPS, currentSteps.coerceAtLeast(0))
             .putInt(KEY_SEGMENT_START_STEPS, currentSteps.coerceAtLeast(0))
             .putInt(KEY_ACCUMULATED_STEPS, 0)
+            .putInt(KEY_EXERCISE_STEPS, 0)
+            .putFloat(KEY_EXERCISE_DISTANCE, 0f)
             .apply()
+    }
+
+    fun updateExerciseMetrics(steps: Int, distanceMeters: Double) {
+        val state = read()
+        if (!state.active) return
+        prefs.edit()
+            .putInt(KEY_EXERCISE_STEPS, steps.coerceAtLeast(state.currentExerciseSteps))
+            .putFloat(KEY_EXERCISE_DISTANCE, distanceMeters.coerceAtLeast(state.currentDistanceMeters).toFloat())
+            .apply()
+    }
+
+    fun currentSessionId(): String = prefs.getString(KEY_SESSION_ID, null).orEmpty()
+
+    fun cancelActiveSession() {
+        prefs.edit()
+            .putBoolean(KEY_ACTIVE, false)
+            .putBoolean(KEY_PAUSED, false)
+            .putLong(KEY_PAUSED_AT, 0L)
+            .putString(KEY_SESSION_ID, null)
+            .apply()
+    }
+
+    fun getCurrentRecord(steps: Int, distanceMeters: Double, calories: Int): SharedWorkoutRecord? {
+        val state = read()
+        if (!state.active || state.startedAtMillis <= 0L) return null
+        return SharedWorkoutRecord(
+            id = currentSessionId().takeIf { it.isNotBlank() } ?: return null,
+            source = DeviceSource.WATCH,
+            startedAtMillis = state.startedAtMillis,
+            endedAtMillis = null,
+            durationSeconds = elapsedSeconds(),
+            distanceMeters = distanceMeters.coerceAtLeast(0.0),
+            steps = (state.accumulatedSteps.toLong() +
+                (steps - state.segmentStartSteps).coerceAtLeast(0).toLong())
+                .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+            calories = calories.coerceAtLeast(0),
+            status = "IN_PROGRESS",
+            updatedAtMillis = nextUpdatedAt()
+        ).takeIf { it.isValid() }
     }
 
     fun togglePause(currentSteps: Int, now: Long = System.currentTimeMillis()) {
@@ -94,15 +139,16 @@ internal class WearWorkoutSessionStore(context: Context) {
         return completed + if (startedToday) elapsedSeconds(now) else 0L
     }
 
-    fun finish(currentSteps: Int, now: Long = System.currentTimeMillis()): WatchWalkSession {
+    fun finish(currentSteps: Int, now: Long = System.currentTimeMillis(), calories: Int? = null): WatchWalkSession {
         val state = read()
         if (!state.active) return state
+        val liveSteps = maxOf(currentSteps, state.currentExerciseSteps)
         val finalSegmentSteps = if (state.paused) 0 else
-            (currentSteps - state.segmentStartSteps).coerceAtLeast(0)
+            (liveSteps - state.segmentStartSteps).coerceAtLeast(0)
         val summarySteps = (state.accumulatedSteps.toLong() + finalSegmentSteps.toLong())
             .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         val duration = elapsedSeconds(now)
-        val calories = (summarySteps * CALORIES_PER_STEP).toInt().coerceAtLeast(0)
+        val summaryCalories = maxOf((summarySteps * CALORIES_PER_STEP).toInt(), calories ?: 0).coerceAtLeast(0)
         val completedSessionId = prefs.getString(KEY_SESSION_ID, null)
             ?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val zone = ZoneId.systemDefault()
@@ -116,11 +162,11 @@ internal class WearWorkoutSessionStore(context: Context) {
             .putInt(KEY_LAST_STEPS, summarySteps)
             .putInt(KEY_ACCUMULATED_STEPS, summarySteps)
             .putLong(KEY_LAST_DURATION, duration)
-            .putInt(KEY_LAST_CALORIES, calories)
+            .putInt(KEY_LAST_CALORIES, summaryCalories)
             .putString(KEY_LAST_COMPLETED_SESSION_ID, completedSessionId)
             .putLong(KEY_LAST_STARTED_AT, state.startedAtMillis)
             .putLong(KEY_LAST_ENDED_AT, now)
-            .putLong(KEY_LAST_UPDATED_AT, now)
+            .putLong(KEY_LAST_UPDATED_AT, maxOf(now, prefs.getLong(KEY_LAST_UPDATED_AT, 0L) + 1L))
             .putString(KEY_ACTIVE_DAY, today)
             .putLong(KEY_ACTIVE_DAY_SECONDS, completedToday + duration)
             .apply()
@@ -138,13 +184,19 @@ internal class WearWorkoutSessionStore(context: Context) {
             endedAtMillis = prefs.getLong(KEY_LAST_ENDED_AT, 0L).takeIf { it > 0L },
             durationSeconds = prefs.getLong(KEY_LAST_DURATION, 0L),
             // The watch currently records no GPS route, so it must not invent distance.
-            distanceMeters = 0.0,
+            distanceMeters = prefs.getFloat(KEY_EXERCISE_DISTANCE, 0f).toDouble().coerceAtLeast(0.0),
             steps = prefs.getInt(KEY_LAST_STEPS, 0).coerceAtLeast(0),
             calories = prefs.getInt(KEY_LAST_CALORIES, 0).coerceAtLeast(0),
             status = "COMPLETED",
             updatedAtMillis = prefs.getLong(KEY_LAST_UPDATED_AT, 0L)
         )
         return record.takeIf { it.isValid() }
+    }
+
+    private fun nextUpdatedAt(): Long {
+        val revision = maxOf(System.currentTimeMillis(), prefs.getLong(KEY_LAST_UPDATED_AT, 0L) + 1L)
+        prefs.edit().putLong(KEY_LAST_UPDATED_AT, revision).apply()
+        return revision
     }
 
     companion object {
@@ -156,6 +208,8 @@ internal class WearWorkoutSessionStore(context: Context) {
         private const val KEY_START_STEPS = "start_steps"
         private const val KEY_SEGMENT_START_STEPS = "segment_start_steps"
         private const val KEY_ACCUMULATED_STEPS = "accumulated_steps"
+        private const val KEY_EXERCISE_STEPS = "exercise_steps"
+        private const val KEY_EXERCISE_DISTANCE = "exercise_distance_meters"
         private const val KEY_LAST_STEPS = "last_steps"
         private const val KEY_LAST_DURATION = "last_duration_seconds"
         private const val KEY_LAST_CALORIES = "last_calories"

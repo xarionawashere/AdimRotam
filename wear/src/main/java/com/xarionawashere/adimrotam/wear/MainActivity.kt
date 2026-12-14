@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.widget.Toast
 import android.os.BatteryManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -97,6 +98,7 @@ class MainActivity : ComponentActivity() {
     private var batteryPercent by mutableIntStateOf(-1)
     private var lastRemoteSyncMillis by mutableLongStateOf(0L)
     private var phoneWasConnected: Boolean? = null
+    private var startWalkAfterActivityPermission = false
 
     private val ambientObserver by lazy {
         AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
@@ -119,7 +121,17 @@ class MainActivity : ComponentActivity() {
                 healthStatus = WearLocalStore.STATUS_NEEDS_PERMISSION
                 store.setHealthStatus(healthStatus)
             }
+            if (startWalkAfterActivityPermission) {
+                startWalkAfterActivityPermission = false
+                if (granted) requestLocationThenStartWalk()
+            }
             WearDeviceStatusReporter.publish(this, store)
+        }
+
+    private val locationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            // Health Services can still estimate distance from steps if GPS permission is denied.
+            startWatchWorkout()
         }
 
     private val stepsReceiver = object : BroadcastReceiver() {
@@ -127,6 +139,14 @@ class MainActivity : ComponentActivity() {
             refreshFromStore()
             refreshBattery()
             refreshRemoteSyncTime()
+            if (intent?.action == WearWorkoutTrackingService.ACTION_ERROR) {
+                Toast.makeText(
+                    this,
+                    intent.getStringExtra(WearWorkoutTrackingService.EXTRA_ERROR)
+                        ?: "Saat yürüyüşü başlatılamadı.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -142,7 +162,9 @@ class MainActivity : ComponentActivity() {
         ContextCompat.registerReceiver(
             this,
             stepsReceiver,
-            IntentFilter(WearLocalStore.ACTION_STEPS_UPDATED),
+            IntentFilter(WearLocalStore.ACTION_STEPS_UPDATED).apply {
+                addAction(WearWorkoutTrackingService.ACTION_ERROR)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
@@ -174,26 +196,9 @@ class MainActivity : ComponentActivity() {
                         WearDeviceStatusReporter.publish(this, store)
                         refreshFromStore()
                     },
-                    onStartWalk = {
-                        walkStore.start(todayWatchSteps)
-                        refreshFromStore()
-                    },
-                    onTogglePause = {
-                        walkStore.togglePause(todayWatchSteps)
-                        refreshFromStore()
-                    },
-                    onFinishWalk = {
-                        val wasActive = walkStore.read().active
-                        walkStore.finish(todayWatchSteps)
-                        if (wasActive) {
-                            walkStore.getLastCompletedRecord()?.let { record ->
-                                // Persist first; reconnect replay can recover even if the phone is absent.
-                                store.addWorkoutRecord(record)
-                                WearDataLayerSync.publishWorkoutRecord(this@MainActivity, record)
-                            }
-                        }
-                        refreshFromStore()
-                    },
+                    onStartWalk = ::requestStartWalk,
+                    onTogglePause = ::toggleWatchWorkoutPause,
+                    onFinishWalk = ::finishWatchWorkout,
                     onTick = {
                         refreshFromStore()
                     },
@@ -216,6 +221,7 @@ class MainActivity : ComponentActivity() {
         }
         WearDeviceStatusReporter.publish(this, store)
         refreshPhoneConnection()
+        if (walkStore.read().active) startWatchWorkoutService(WearWorkoutTrackingService.ACTION_RESTORE)
     }
 
     override fun onResume() {
@@ -247,6 +253,47 @@ class MainActivity : ComponentActivity() {
         walkSession = walkStore.read()
         elapsedSeconds = walkStore.elapsedSeconds()
         activeSecondsToday = walkStore.activeSecondsToday()
+    }
+
+    private fun requestStartWalk() {
+        if (checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
+            startWalkAfterActivityPermission = true
+            permissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+        } else {
+            requestLocationThenStartWalk()
+        }
+    }
+
+    private fun requestLocationThenStartWalk() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            startWatchWorkout()
+        } else {
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    private fun startWatchWorkout() {
+        walkStore.start(0)
+        refreshFromStore()
+        startWatchWorkoutService(WearWorkoutTrackingService.ACTION_START)
+    }
+
+    private fun toggleWatchWorkoutPause() {
+        val action = if (walkStore.read().paused) WearWorkoutTrackingService.ACTION_RESUME
+            else WearWorkoutTrackingService.ACTION_PAUSE
+        startWatchWorkoutService(action)
+    }
+
+    private fun finishWatchWorkout() {
+        startWatchWorkoutService(WearWorkoutTrackingService.ACTION_FINISH)
+    }
+
+    private fun startWatchWorkoutService(action: String) {
+        val service = Intent(this, WearWorkoutTrackingService::class.java).setAction(action)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            action != WearWorkoutTrackingService.ACTION_PAUSE &&
+            action != WearWorkoutTrackingService.ACTION_FINISH
+        ) ContextCompat.startForegroundService(this, service) else startService(service)
     }
 
     private fun refreshBattery() {
@@ -516,10 +563,11 @@ private fun WalkPage(
         lastSteps = walk.lastSteps,
         accumulatedSteps = walk.accumulatedSteps,
         segmentStartSteps = walk.segmentStartSteps,
-        currentSteps = watchRawSteps
+        currentSteps = walk.currentExerciseSteps
     )
     val seconds = if (walk.active) elapsedSeconds else walk.lastDurationSeconds
-    val distanceKm = workoutSteps * 0.75 / 1_000.0
+    val distanceMeters = if (walk.currentDistanceMeters > 0.0) walk.currentDistanceMeters else workoutSteps * 0.75
+    val distanceKm = distanceMeters / 1_000.0
     val pace = if (distanceKm >= 0.05) seconds / distanceKm / 60.0 else null
 
     Column(
@@ -568,7 +616,11 @@ private fun WalkPage(
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text("Mesafe ve tempo adım uzunluğundan tahmin edilir.", fontSize = 9.sp, color = WearMuted, textAlign = TextAlign.Center)
+        Text(
+            if (walk.currentDistanceMeters > 0.0) "Mesafe Health Services tarafından ölçülür."
+            else "GPS yoksa mesafe adım uzunluğundan tahmin edilir.",
+            fontSize = 9.sp, color = WearMuted, textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -583,7 +635,9 @@ private fun TodaySummaryPage(
     status: String
 ) {
     val calories = (steps * 0.04).toInt()
-    val workoutSteps = if (walk.active) (watchRawSteps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
+    val workoutSteps = if (walk.active) {
+        walk.accumulatedSteps + (walk.currentExerciseSteps - walk.segmentStartSteps).coerceAtLeast(0)
+    } else walk.lastSteps
     val distanceKm = steps * 0.75 / 1_000.0
 
     Column(
