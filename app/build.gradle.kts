@@ -47,6 +47,10 @@ android {
             }
         }
         release {
+            if (!useStableDebugSigning) {
+                throw GradleException("Release APK requires the configured persistent AdimRotam signing key.")
+            }
+            signingConfig = signingConfigs.getByName("stableDebug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
