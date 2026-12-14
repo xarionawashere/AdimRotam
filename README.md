@@ -54,8 +54,8 @@ Durumlar uygulama kaynak koduna göre verilmiştir. **Uygulandı**, temel kod yo
 | Telefon | Ana ekran widget'ı | **Kısmen uygulandı** | Adım sayısı, hedef ve ilerleme gösterilir; hedef değişince widget hemen yenilenir. Yerel veri okunamazsa çökme yerine açıklayıcı durum gösterilir. Farklı launcher boyutları ve üretici davranışları gerçek cihazlarda sınanmalıdır. |
 | Telefon | Otomatik yürüyüş algılama | **Kısmen uygulandı** | Adım takip hizmeti çalışırken 2 dakika içinde en az 45 adım görülmesi oturum başlatabilir. Eşik tabanlıdır ve yanlış pozitif üretebilir. |
 | Telefon | Çevrimdışı sesli koçluk | **Kısmen uygulandı** | Kilometre başına konuşma için cihazda ağ gerektirmeyen Türkçe TTS sesi bulunmalıdır. Böyle bir ses yoksa çevrimiçi sese geçilmez. |
-| Telefon + saat | Adım ve hedef eşitlemesi | **Kısmen uygulandı** | Wearable Data Layer üzerinden adım örnek aralıkları ve günlük hedef iki yönde aktarılır. Çakışan örnekler ortak birleştirme kuralıyla ele alınır; fiziksel cihazlarla uçtan uca doğrulama gerekir. |
-| Telefon | Saat durumu ekranı | **Kısmen uygulandı** | Son durum raporunun yaşı 5 dakikayı aşarsa ekranda açıkça eski olarak işaretlenir; yenileme PING/PONG kontrolünü ve saat tarafında yeni durum raporu yayınını tetikler. Pil, adım kaynağı ve hedef alanlarının gerçek cihazdaki güncelliği ile kopma/yeniden bağlanma davranışı fiziksel test gerektirir. |
+| Telefon + saat | Adım ve hedef eşitlemesi | **Kısmen uygulandı** | Wearable Data Layer üzerinden adım örnek aralıkları ve günlük hedef iki yönde aktarılır. Saatin yerel örnekleri yenileme isteğiyle yeniden gönderilebilir; aynı gün geriye dönük örnekler, mevcut telefon günlük toplamında eski/yerel bir temel yoksa tamamlanır. Çakışan örnekler ortak birleştirme kuralıyla ele alınır; fiziksel cihazlarla uçtan uca doğrulama gerekir. |
+| Telefon | Saat durumu ekranı | **Kısmen uygulandı** | Son durum raporunun yaşı 5 dakikayı aşarsa açıkça eski olarak işaretlenir. Yenileme PING/PONG kontrolünü ve saatte saklanan adım örneklerinin yeniden gönderilmesini tetikler. “Son aktarım” yalnızca adım/hedef verisi işlendiğinde güncellenir; saatte adım olup telefon toplamı 0 ise uyarı gösterilir. Pil, hedef alanları ve kopma/yeniden bağlanma davranışı gerçek cihaz testi gerektirir. |
 | Wear OS | Pasif adım toplama | **Kısmen uygulandı** | Health Services kullanılır; saat desteği, etkinlik tanıma izni ve sistem servisinin çalışması gerekir. Destek/izin hataları durum olarak kaydedilir. |
 | Wear OS | Beş sayfalı arayüz | **Uygulandı** | Adımlar, Aktif Yürüyüş, Bugün, Saat Durumu ve Günlük Hedef sayfaları; koyu tema, hedef halkası ve AdımRotam vektör logosu. Farklı ekranlarda kullanılabilirlik testi gerekir. |
 | Wear OS | Saatte yürüyüş oturumu | **Kısmen uygulandı** | Saat üzerinde başlatma, duraklatma/devam ve bitirme ile süre/adım özeti yerel tutulur. Bu oturum GPS rotası olarak kaydedilmez ve tam yürüyüş kaydı telefona aktarılmaz. |
@@ -137,13 +137,13 @@ GitHub Actions iş akışı, pull request ve ilgili dal güncellemelerinde birim
 
 Actions çalıştırmasının **Artifacts** bölümünde bu dosyalar ayrı paketler olarak sunulur ve iş akışı yapılandırmasına göre 14 gün saklanır. Bunlar test amaçlı debug APK'lardır; yayınlanmaya hazır, release-imzalı paket değildir. Saat APK'sı uyumlu Wear OS cihazına kurulmalıdır.
 
-Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkları ve gün değişimi, GPS sıçrama filtresi, rota/tempo/irtifa analizi, nabız bölgesi doğrulaması, telefon-saat adım örneği birleştirme mantığı ve yerel yedek dosyası boyut sınırını kapsar. GPX XML ayrıştırması Android platform parser'ına bağlıdır; farklı sağlayıcılardan dosyalar gerçek cihaz kontrol listesinde ayrıca sınanmalıdır. CI gerçek donanım davranışını doğrulayamaz.
+Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkları ve gün değişimi, güvenli aynı-gün saat örneği geriye doldurma politikası, GPS sıçrama filtresi, rota/tempo/irtifa analizi, nabız bölgesi doğrulaması, telefon-saat adım örneği birleştirme mantığı ve yerel yedek dosyası boyut sınırını kapsar. GPX XML ayrıştırması Android platform parser'ına bağlıdır; farklı sağlayıcılardan dosyalar gerçek cihaz kontrol listesinde ayrıca sınanmalıdır. CI gerçek donanım davranışını doğrulayamaz.
 
 ## Bilinen sınırlar ve sonraki işler
 
 1. **Gerçek cihaz doğrulaması:** Farklı telefon üreticilerinde ekran kapalıyken takip, pil optimizasyonu, GPS kaybı ve izin reddi senaryoları; eşleştirilmiş gerçek Wear OS saatinde Health Services, bağlantı kesilmesi ve yeniden eşitleme.
 2. **Dosya sağlamlaştırması:** Bozuk/büyük GPX dosyaları, hatalı JSON yedeği ve geri yükleme sırasında hata kurtarma için daha fazla sınır testi.
-3. **Senkronizasyon doğrulaması:** Eşzamanlı telefon/saat adımları, tekrarlı teslimler ve bağlantı kesilip geri geldiğinde toplamların gerçek cihazda karşılaştırılması.
+3. **Senkronizasyon doğrulaması:** Saat adım sayısı telefondan yüksekken Yenile ile örneklerin tekrar gönderilmesi, eşzamanlı telefon/saat adımları, tekrarlı teslimler ve bağlantı kesilip geri geldiğinde toplamların gerçek cihazda karşılaştırılması.
 4. **Rota analizi:** Tempo grafiğini tamamlayacak split/lap özeti ve rotalar için daha kapsamlı doğrulama.
 5. **Dağıtım:** Release imzalama ve yayın paketleme bu depodaki debug APK CI akışına dahil değildir.
 
@@ -161,5 +161,5 @@ Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkl
 - [ ] Wear OS'ta etkinlik tanıma izni, Health Services desteği, yeniden başlatma ve ambient ekran durumlarını dene.
 - [ ] Telefon hedefini değiştir, ardından saat hedefini ayrı olarak değiştir; her iki yönün de aynı değere uzlaştığını ve eski çevrimdışı hedefin yeni hedefi ezmediğini kontrol et.
 - [ ] İki cihazda adım sayımı aynı anda çalışırken günlük toplamın iki katına çıkmadığını dene.
-- [ ] Saat durumu ekranında pil/şarj, son rapor, hedef uyumu ve PING/PONG ölçümünü gerçek saatte doğrula; rapor 5 dakikadan eskiyken uyarı gösterildiğini ve Yenile'nin yeni rapor istediğini kontrol et.
+- [ ] Saat durumu ekranında pil/şarj, son rapor, hedef uyumu ve PING/PONG ölçümünü gerçek saatte doğrula; rapor 5 dakikadan eskiyken uyarı gösterildiğini ve Yenile'nin hem yeni durum raporu hem de saklanan adım örneklerini istediğini kontrol et.
 - [ ] Telefon-saat bağlantısını kesip yeniden kur; son raporun eski/yenilendi durumlarını, günlük hedefin iki yönde uzlaşmasını ve aynı anda iki cihaz adım sayarken birleşik toplamı karşılaştır.
