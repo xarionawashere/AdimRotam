@@ -167,11 +167,23 @@ internal fun RouteScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 11.sp
         )
+        LaunchedEffect(originalPoints.size) {
+            if (originalPoints.size < 2) reverse = false
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = reverse, onCheckedChange = { reverse = it })
+            Checkbox(
+                checked = reverse,
+                onCheckedChange = { reverse = it },
+                enabled = originalPoints.size >= 2
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text("Track Back", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                Text("Kaydedilen rotayı ters sırada göster", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (originalPoints.size >= 2) "Kaydedilen rotayı ters sırada göster · canlı yönlendirme değil"
+                    else "Önce en az iki GPS noktası olan bir rota seç",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -480,12 +492,17 @@ private fun InteractiveRouteMap(
     modifier: Modifier = Modifier
 ) {
     var tiles by remember { mutableStateOf(emptyList<OfflineMapTile>()) }
-    var userZoom by remember(points.size) { mutableFloatStateOf(1f) }
-    var panOffset by remember(points.size) { mutableStateOf(Offset.Zero) }
+    var userZoom by remember(points) { mutableFloatStateOf(1f) }
+    var panOffset by remember(points) { mutableStateOf(Offset.Zero) }
     var routeRevealTarget by remember(points) { mutableFloatStateOf(0f) }
-    val routeReveal by animateFloatAsState(routeRevealTarget, tween(420), label = "route-line-reveal")
+    val routeReveal by animateFloatAsState(routeRevealTarget, tween(240), label = "route-line-reveal")
 
-    LaunchedEffect(points) { routeRevealTarget = 1f }
+    LaunchedEffect(points) {
+        // A changed route (even one with the same point count) must not inherit the old pan/zoom.
+        userZoom = 1f
+        panOffset = Offset.Zero
+        routeRevealTarget = if (points.size >= 2) 1f else 0f
+    }
     LaunchedEffect(offlineMapPath, points) {
         tiles = withContext(Dispatchers.IO) {
             OfflineMapRepository.loadTilesForRoute(offlineMapPath, points)
@@ -520,7 +537,7 @@ private fun InteractiveRouteMap(
                 drawLine(grid, Offset(0f, y), Offset(size.width, y), 1f)
                 y += step
             }
-            if (points.isEmpty()) return@Canvas
+            if (points.size < 2) return@Canvas
             val zoom = tiles.firstOrNull()?.zoomLevel ?: OfflineMapRepository.zoomForRoute(points)
             val world = points.map { mercatorWorldPoint(it.latitude, it.longitude, zoom) }
             val minX = world.minOf { it.x }
@@ -569,21 +586,30 @@ private fun InteractiveRouteMap(
                 drawCircle(Color.White, 4.dp.toPx(), p)
             }
         }
-        if (points.isEmpty()) {
+        if (points.size < 2) {
             Text(
-                "Henüz rota noktası yok",
-                modifier = Modifier.align(Alignment.Center),
+                if (points.isEmpty()) "Henüz rota noktası yok" else "Rotayı göstermek için en az iki GPS noktası gerekli",
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold
             )
         } else {
             Text(
-                if (tiles.isEmpty()) "GPS rotası · harita paketi bulunamadı" else "Parmakla taşı · yakınlaştır",
+                if (tiles.isEmpty()) "GPS rotası · çevrimdışı harita paketi yok" else "Parmakla taşı · yakınlaştır",
                 modifier = Modifier.align(Alignment.TopStart).padding(9.dp)
                     .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)).padding(horizontal = 8.dp, vertical = 5.dp),
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 10.sp
             )
+            TextButton(
+                onClick = {
+                    userZoom = 1f
+                    panOffset = Offset.Zero
+                },
+                modifier = Modifier.align(Alignment.TopEnd).padding(3.dp)
+            ) {
+                Text("Rotaya sığdır", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface)
+            }
         }
     }
 }
