@@ -169,6 +169,13 @@ internal class WearDataLayerListenerService : WearableListenerService() {
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         when (messageEvent.path) {
+            SyncPaths.PONG -> {
+                applicationContext.getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
+                    .putLong("last_remote_sync", System.currentTimeMillis())
+                    .apply()
+                broadcastRefresh()
+                Log.i(TAG, "DL_PONG_RECEIVED node=${messageEvent.sourceNodeId}")
+            }
             SyncPaths.ACK -> {
                 val syncId = String(messageEvent.data ?: byteArrayOf(), StandardCharsets.UTF_8).trim()
                 if (syncId.isNotEmpty()) WearDataLayerSync.acknowledgeSyncItem(applicationContext, syncId)
