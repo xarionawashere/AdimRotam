@@ -63,6 +63,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
+import com.xarionawashere.adimrotam.shared.sync.WorkoutSessionPolicy
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -508,7 +509,14 @@ private fun WalkPage(
     onPause: () -> Unit,
     onFinish: () -> Unit
 ) {
-    val workoutSteps = if (walk.active) (watchRawSteps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
+    val workoutSteps = WorkoutSessionPolicy.visibleSessionSteps(
+        isActive = walk.active,
+        isPaused = walk.paused,
+        lastSteps = walk.lastSteps,
+        accumulatedSteps = walk.accumulatedSteps,
+        segmentStartSteps = walk.segmentStartSteps,
+        currentSteps = watchRawSteps
+    )
     val seconds = if (walk.active) elapsedSeconds else walk.lastDurationSeconds
     val distanceKm = workoutSteps * 0.75 / 1_000.0
     val pace = if (distanceKm >= 0.05) seconds / distanceKm / 60.0 else null
