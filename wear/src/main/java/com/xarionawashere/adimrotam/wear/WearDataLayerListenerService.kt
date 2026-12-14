@@ -76,7 +76,9 @@ internal class WearDataLayerListenerService : WearableListenerService() {
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         if (messageEvent.path == SyncPaths.PING) {
-            // This proves recent phone contact, but is not itself a step-data sync.
+            // A phone refresh also retries locally retained watch intervals. The receiver is
+            // idempotent by stable sample ID; this recovers from earlier rejected/missed events.
+            WearDataLayerSync.publishLocalState(applicationContext, force = true)
             recordPhoneSync(DeviceSource.PHONE)
             broadcastRefresh()
             // A phone refresh is also a request for a new snapshot, not just a latency probe.
