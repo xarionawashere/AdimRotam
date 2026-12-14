@@ -52,6 +52,7 @@ jobs:
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
       - name: Configure stable installable APK signing
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           ADIMROTAM_KEYSTORE_BASE64: ${{ secrets.ADIMROTAM_DEBUG_KEYSTORE_BASE64 }}
@@ -100,10 +101,10 @@ jobs:
 
       - name: Run unit tests, lint, and build phone and Wear debug APKs
         env:
-          ORG_GRADLE_PROJECT_adimRotamDebugKeystorePath: ${{ env.ADIMROTAM_DEBUG_KEYSTORE_PATH }}
-          ORG_GRADLE_PROJECT_adimRotamDebugStorePassword: ${{ secrets.ADIMROTAM_DEBUG_STORE_PASSWORD }}
-          ORG_GRADLE_PROJECT_adimRotamDebugKeyAlias: ${{ secrets.ADIMROTAM_DEBUG_KEY_ALIAS }}
-          ORG_GRADLE_PROJECT_adimRotamDebugKeyPassword: ${{ secrets.ADIMROTAM_DEBUG_KEY_PASSWORD }}
+          ORG_GRADLE_PROJECT_adimRotamDebugKeystorePath: ${{ github.event_name != 'pull_request' && env.ADIMROTAM_DEBUG_KEYSTORE_PATH || '' }}
+          ORG_GRADLE_PROJECT_adimRotamDebugStorePassword: ${{ github.event_name != 'pull_request' && secrets.ADIMROTAM_DEBUG_STORE_PASSWORD || '' }}
+          ORG_GRADLE_PROJECT_adimRotamDebugKeyAlias: ${{ github.event_name != 'pull_request' && secrets.ADIMROTAM_DEBUG_KEY_ALIAS || '' }}
+          ORG_GRADLE_PROJECT_adimRotamDebugKeyPassword: ${{ github.event_name != 'pull_request' && secrets.ADIMROTAM_DEBUG_KEY_PASSWORD || '' }}
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug :wear:assembleDebug
 
       - name: Verify phone and Wear APK signing identity
@@ -136,7 +137,7 @@ jobs:
           echo "Phone and Wear APK signing identities match: $PHONE_CERT"
 
       - name: Upload stable-signing Android APK
-        if: env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
+        if: github.event_name != 'pull_request' && env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: adimrotam-android-apk-${{ github.run_number }}
@@ -145,7 +146,7 @@ jobs:
           retention-days: 14
 
       - name: Upload stable-signing Wear OS APK
-        if: env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
+        if: github.event_name != 'pull_request' && env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: adimrotam-wear-apk-${{ github.run_number }}
@@ -154,7 +155,7 @@ jobs:
           retention-days: 14
 
       - name: Upload temporary-signing Android APK (may not update existing installs)
-        if: env.ADIMROTAM_STABLE_DEBUG_SIGNING != 'true'
+        if: github.event_name == 'pull_request' || env.ADIMROTAM_STABLE_DEBUG_SIGNING != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: adimrotam-android-apk-temporary-signing-${{ github.run_number }}
@@ -163,7 +164,7 @@ jobs:
           retention-days: 14
 
       - name: Upload temporary-signing Wear OS APK (may not update existing installs)
-        if: env.ADIMROTAM_STABLE_DEBUG_SIGNING != 'true'
+        if: github.event_name == 'pull_request' || env.ADIMROTAM_STABLE_DEBUG_SIGNING != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: adimrotam-wear-apk-temporary-signing-${{ github.run_number }}
