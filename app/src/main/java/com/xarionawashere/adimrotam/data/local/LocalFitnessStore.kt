@@ -942,7 +942,7 @@ internal class LocalFitnessStore(context: Context) :
                     "$prefix geçerli gün anahtarı içermiyor."
                 }
                 requireNonNegative("steps", "updated_at")
-                require(integer("steps") in 0L..Int.MAX_VALUE.toLong()) {
+                require(integer("steps")?.let { it in 0L..Int.MAX_VALUE.toLong() } == true) {
                     "$prefix adım sayısı sınır dışında."
                 }
             }
@@ -950,8 +950,8 @@ internal class LocalFitnessStore(context: Context) :
                 require(integer("id")?.let { it > 0L } == true) { "$prefix yürüyüş kimliği geçersiz." }
                 requireNonNegative("started_at", "duration_seconds", "distance_meters", "steps", "calories")
                 require(integer("steps") in 0L..Int.MAX_VALUE.toLong()) { "$prefix adım sayısı sınır dışında." }
-                require(integer("calories") in 0L..Int.MAX_VALUE.toLong()) { "$prefix kalori değeri sınır dışında." }
-                require(integer("is_paused") in 0L..1L) { "$prefix duraklatma değeri geçersiz." }
+                require(integer("calories")?.let { it in 0L..Int.MAX_VALUE.toLong() } == true) { "$prefix kalori değeri sınır dışında." }
+                require(integer("is_paused")?.let { it in 0L..1L } == true) { "$prefix duraklatma değeri geçersiz." }
                 val startedAt = integer("started_at") ?: 0L
                 val endedAt = integer("ended_at")
                 require(endedAt == null || endedAt >= startedAt) {
@@ -971,7 +971,7 @@ internal class LocalFitnessStore(context: Context) :
                 require(integer("id")?.let { it > 0L } == true) { "$prefix örnek kimliği geçersiz." }
                 require(integer("workout_id")?.let { it > 0L } == true) { "$prefix yürüyüş bağı geçersiz." }
                 requireNonNegative("timestamp")
-                require(integer("heart_rate_bpm") in 30L..240L) { "$prefix nabız değeri 30–240 bpm aralığında olmalı." }
+                require(integer("heart_rate_bpm")?.let { it in 30L..240L } == true) { "$prefix nabız değeri 30–240 bpm aralığında olmalı." }
             }
             "favorite_routes" -> {
                 require(integer("id")?.let { it > 0L } == true) { "$prefix rota kimliği geçersiz." }
