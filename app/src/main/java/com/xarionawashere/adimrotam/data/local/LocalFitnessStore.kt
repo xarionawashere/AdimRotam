@@ -9,6 +9,7 @@ import com.xarionawashere.adimrotam.StepWidgetProvider
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
 import java.time.Instant
 import java.time.ZoneId
@@ -67,7 +68,8 @@ internal class LocalFitnessStore(context: Context) :
                 calories INTEGER NOT NULL DEFAULT 0 CHECK(calories >= 0),
                 status TEXT NOT NULL DEFAULT 'IN_PROGRESS',
                 is_paused INTEGER NOT NULL DEFAULT 0,
-                note TEXT
+                note TEXT,
+                wear_workout_id TEXT
             )
             """.trimIndent()
         )
@@ -88,6 +90,7 @@ internal class LocalFitnessStore(context: Context) :
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX index_workouts_started_at ON workouts(started_at DESC)")
+        db.execSQL("CREATE UNIQUE INDEX index_workouts_wear_workout_id ON workouts(wear_workout_id)")
         db.execSQL("CREATE INDEX index_track_points_workout_time ON track_points(workout_id, timestamp)")
         createFeatureTables(db)
         createStepSamplesTable(db)
@@ -168,7 +171,11 @@ internal class LocalFitnessStore(context: Context) :
                 preferences.edit().putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, System.currentTimeMillis()).apply()
             }
         }
-        if (newVersion > 3) {
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE workouts ADD COLUMN wear_workout_id TEXT")
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_workouts_wear_workout_id ON workouts(wear_workout_id)")
+        }
+        if (newVersion > 4) {
             throw IllegalStateException("Missing local database migration from version $oldVersion to $newVersion")
         }
     }
@@ -443,6 +450,43 @@ internal class LocalFitnessStore(context: Context) :
     }
 
     // ---- Workout lifecycle and GPS track points ----
+    /** Inserts a completed watch workout once. The UUID, not the device-local row ID, is shared. */
+    fun addSyncedWorkout(record: SharedWorkoutRecord): Boolean {
+        if (!record.isValid() || record.source != DeviceSource.WATCH ||
+            record.status != WorkoutSummary.STATUS_COMPLETED || record.endedAtMillis == null
+        ) return false
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val exists = db.query(
+                "workouts", arrayOf("id"), "wear_workout_id = ?", arrayOf(record.id),
+                null, null, null, "1"
+            ).use { it.moveToFirst() }
+            if (exists) return false
+            val values = ContentValues().apply {
+                put("started_at", record.startedAtMillis)
+                put("ended_at", record.endedAtMillis)
+                put("duration_seconds", record.durationSeconds)
+                putNull("active_since")
+                put("distance_meters", record.distanceMeters)
+                put("steps", record.steps)
+                put("calories", record.calories)
+                put("status", WorkoutSummary.STATUS_COMPLETED)
+                put("is_paused", 1)
+                put("note", "Wear OS yürüyüşü · GPS rotası kaydedilmedi")
+                put("wear_workout_id", record.id)
+            }
+            val inserted = db.insertWithOnConflict(
+                "workouts", null, values, SQLiteDatabase.CONFLICT_IGNORE
+            ) != -1L
+            if (!inserted) return false
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun beginWorkout(nowMillis: Long = System.currentTimeMillis()): Long {
         val values = ContentValues().apply {
             put("started_at", nowMillis)
@@ -1101,7 +1145,7 @@ internal class LocalFitnessStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "adimrotam_local.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
         private const val PREFERENCES_NAME = "adimrotam_preferences"
         private const val KEY_DAILY_GOAL = "daily_step_goal"
         private const val KEY_DAILY_GOAL_UPDATED_AT = "daily_step_goal_updated_at"
@@ -1143,7 +1187,7 @@ internal class LocalFitnessStore(context: Context) :
             "daily_steps" to setOf("day_key", "steps", "updated_at"),
             "workouts" to setOf(
                 "id", "started_at", "ended_at", "duration_seconds", "active_since",
-                "distance_meters", "steps", "calories", "status", "is_paused", "note"
+                "distance_meters", "steps", "calories", "status", "is_paused", "note", "wear_workout_id"
             ),
             "track_points" to setOf(
                 "id", "workout_id", "timestamp", "latitude", "longitude", "accuracy_meters",
@@ -1175,11 +1219,11 @@ internal class LocalFitnessStore(context: Context) :
         )
         private val BACKUP_TEXT_COLUMNS = mapOf(
             "daily_steps" to setOf("day_key"),
-            "workouts" to setOf("status", "note"),
+            "workouts" to setOf("status", "note", "wear_workout_id"),
             "favorite_routes" to setOf("name")
         )
         private val BACKUP_NULLABLE_COLUMNS = mapOf(
-            "workouts" to setOf("ended_at", "active_since", "note"),
+            "workouts" to setOf("ended_at", "active_since", "note", "wear_workout_id"),
             "track_points" to setOf("altitude_meters", "speed_meters_per_second"),
             "favorite_routes" to setOf("source_workout_id"),
             "favorite_route_points" to setOf("altitude_meters", "speed_meters_per_second")
