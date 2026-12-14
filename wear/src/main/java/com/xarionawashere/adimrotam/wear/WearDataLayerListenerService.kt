@@ -12,6 +12,7 @@ import com.google.android.gms.wearable.WearableListenerService
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 import java.nio.charset.StandardCharsets

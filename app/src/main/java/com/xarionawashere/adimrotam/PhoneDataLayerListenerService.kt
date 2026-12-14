@@ -135,9 +135,10 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
         val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
         if (source != DeviceSource.WATCH) return
         val store = LocalFitnessStore(applicationContext)
+        val settings: SharedSettings
         val result = try {
             val current = store.getDailyGoalSettings()
-            val settings = SharedSettings(
+            settings = SharedSettings(
                 dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
                 updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
                 updatedBy = source,
