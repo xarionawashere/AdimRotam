@@ -194,6 +194,13 @@ internal class WearLocalStore(context: Context) :
     fun acknowledgeSyncItem(id: String): Boolean =
         writableDatabase.delete("sync_outbox", "id = ?", arrayOf(id)) > 0
 
+    /** Force a retained outbox replay immediately after a confirmed reconnect/resume. */
+    fun resetPendingSyncAttempts() {
+        writableDatabase.execSQL(
+            "UPDATE sync_outbox SET attempt_count = 0, last_attempt_at = 0"
+        )
+    }
+
     private fun createSyncOutboxTable(db: SQLiteDatabase) {
         db.execSQL("""
             CREATE TABLE IF NOT EXISTS sync_outbox (
