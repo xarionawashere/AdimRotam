@@ -68,8 +68,11 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
                 } finally {
                     store.close()
                 }
-                if (normalized != null) PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
-                if (inserted) notifyPhoneDataChanged()
+                // A duplicate/rejected replay is idempotent, but it is not a newly applied sync.
+                if (inserted) {
+                    PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
+                    notifyPhoneDataChanged()
+                }
             }
             path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
                 val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
@@ -81,8 +84,10 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
                 )
                 val store = LocalFitnessStore(applicationContext)
                 val changed = try { store.applySyncedDailyGoal(settings) } finally { store.close() }
-                PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
-                if (changed) notifyPhoneDataChanged()
+                if (changed) {
+                    PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
+                    notifyPhoneDataChanged()
+                }
             }
         }
     }
