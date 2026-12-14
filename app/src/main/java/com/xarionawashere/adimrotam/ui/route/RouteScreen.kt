@@ -157,6 +157,7 @@ internal fun RouteScreen(
 
         InteractiveRouteMap(
             points = displayPoints,
+            routeKey = selectedFavoriteId?.let { "favorite:$it" } ?: "workout:$selectedWorkoutId",
             offlineMapPath = currentMap?.path,
             modifier = Modifier.fillMaxWidth().height(280.dp)
         )
@@ -488,17 +489,18 @@ private fun MiniLineChart(values: List<Double>, modifier: Modifier = Modifier, i
 @Composable
 private fun InteractiveRouteMap(
     points: List<WorkoutTrackPoint>,
+    routeKey: String,
     offlineMapPath: String?,
     modifier: Modifier = Modifier
 ) {
     var tiles by remember { mutableStateOf(emptyList<OfflineMapTile>()) }
-    var userZoom by remember(points) { mutableFloatStateOf(1f) }
-    var panOffset by remember(points) { mutableStateOf(Offset.Zero) }
-    var routeRevealTarget by remember(points) { mutableFloatStateOf(0f) }
+    var userZoom by remember(routeKey) { mutableFloatStateOf(1f) }
+    var panOffset by remember(routeKey) { mutableStateOf(Offset.Zero) }
+    var routeRevealTarget by remember(routeKey) { mutableFloatStateOf(0f) }
     val routeReveal by animateFloatAsState(routeRevealTarget, tween(240), label = "route-line-reveal")
 
-    LaunchedEffect(points) {
-        // A changed route (even one with the same point count) must not inherit the old pan/zoom.
+    LaunchedEffect(routeKey, points.size >= 2) {
+        // Reset only when the selected route changes or becomes displayable, not for each live GPS point.
         userZoom = 1f
         panOffset = Offset.Zero
         routeRevealTarget = if (points.size >= 2) 1f else 0f
