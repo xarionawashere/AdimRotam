@@ -85,10 +85,7 @@ jobs:
             -alias "$ADIMROTAM_KEY_ALIAS" >/dev/null
 
           {
-            echo "ORG_GRADLE_PROJECT_adimRotamDebugKeystorePath=$KEYSTORE_PATH"
-            echo "ORG_GRADLE_PROJECT_adimRotamDebugStorePassword=$ADIMROTAM_STORE_PASSWORD"
-            echo "ORG_GRADLE_PROJECT_adimRotamDebugKeyAlias=$ADIMROTAM_KEY_ALIAS"
-            echo "ORG_GRADLE_PROJECT_adimRotamDebugKeyPassword=$ADIMROTAM_KEY_PASSWORD"
+            echo "ADIMROTAM_DEBUG_KEYSTORE_PATH=$KEYSTORE_PATH"
             echo "ADIMROTAM_STABLE_DEBUG_SIGNING=true"
           } >> "$GITHUB_ENV"
 
@@ -102,6 +99,11 @@ jobs:
           fi
 
       - name: Run unit tests, lint, and build phone and Wear debug APKs
+        env:
+          ORG_GRADLE_PROJECT_adimRotamDebugKeystorePath: ${{ env.ADIMROTAM_DEBUG_KEYSTORE_PATH }}
+          ORG_GRADLE_PROJECT_adimRotamDebugStorePassword: ${{ secrets.ADIMROTAM_DEBUG_STORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_adimRotamDebugKeyAlias: ${{ secrets.ADIMROTAM_DEBUG_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_adimRotamDebugKeyPassword: ${{ secrets.ADIMROTAM_DEBUG_KEY_PASSWORD }}
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug :wear:assembleDebug
 
       - name: Upload stable-signing Android APK
