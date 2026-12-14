@@ -76,6 +76,19 @@ internal class WearDataLayerListenerService : WearableListenerService() {
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         if (messageEvent.path == SyncPaths.PING) {
+            // This proves recent phone contact, but is not itself a step-data sync.
+            recordPhoneSync(DeviceSource.PHONE)
+            broadcastRefresh()
+            // A phone refresh is also a request for a new snapshot, not just a latency probe.
+            runCatching {
+                val store = WearLocalStore(applicationContext)
+                try {
+                    WearDeviceStatusReporter.publish(applicationContext, store)
+                } finally {
+                    store.close()
+                }
+            }.onFailure { Log.w(TAG, "Could not refresh the local watch status snapshot.", it) }
+
             runCatching {
                 Wearable.getMessageClient(applicationContext).sendMessage(
                     messageEvent.sourceNodeId,
