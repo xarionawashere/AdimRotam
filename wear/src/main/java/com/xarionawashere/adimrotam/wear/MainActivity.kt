@@ -234,6 +234,14 @@ class MainActivity : ComponentActivity() {
         if (!::store.isInitialized) return
         activityResumed = true
 
+        // Re-register on each foreground entry: passive monitoring can be lost after permission
+        // changes, Health Services restarts, or a process/device lifecycle transition.
+        if (checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            WearStepRegistration.register(applicationContext)
+        }
+
         mainHandler.removeCallbacks(connectionTicker)
         refreshFromStore()
         refreshBattery()
