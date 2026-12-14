@@ -102,7 +102,8 @@ data class SharedWorkoutRecord(
 ) {
     fun isValid(): Boolean =
         id.isNotBlank() && startedAtMillis > 0L &&
-            (endedAtMillis == null || endedAtMillis >= startedAtMillis) &&
+            (endedAtMillis == null && status == "IN_PROGRESS" ||
+                endedAtMillis != null && endedAtMillis >= startedAtMillis) &&
             durationSeconds >= 0L && distanceMeters.isFinite() && distanceMeters >= 0.0 &&
             steps >= 0 && calories >= 0 &&
             status in setOf("IN_PROGRESS", "COMPLETED", "CANCELLED") &&
