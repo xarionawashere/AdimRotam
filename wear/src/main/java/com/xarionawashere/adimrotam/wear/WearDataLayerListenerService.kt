@@ -39,12 +39,23 @@ internal class WearDataLayerListenerService : WearableListenerService() {
     private fun handleChangedItem(item: DataItem) {
         val path = item.uri.path ?: return
         val data = DataMapItem.fromDataItem(item).dataMap
+        Log.i(TAG, "DL_RECEIVE_EVENT type=CHANGED path=$path")
         when {
+            path.startsWith(SyncPaths.ACK + "/") -> handleDurableAck(item, data)
             path.startsWith(SyncPaths.STEP_SAMPLE_PREFIX) -> handlePhoneSample(data)
             path.startsWith(SyncPaths.WORKOUT_PREFIX) -> handlePhoneWorkout(data)
             path.startsWith(SyncPaths.WORKOUT_METRICS_PREFIX) -> handlePhoneWorkoutMetrics(data)
             path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> handlePhoneGoal(data)
         }
+    }
+
+    /** Durable ACK mirrors Garajım: receipt survives even if the fast MessageClient ACK is missed. */
+    private fun handleDurableAck(item: DataItem, data: com.google.android.gms.wearable.DataMap) {
+        val syncId = data.getString(SyncDataKeys.SYNC_ID)?.takeIf { it.isNotBlank() }
+            ?: data.getString(SyncDataKeys.ID)?.takeIf { it.isNotBlank() }
+            ?: return
+        Log.i(TAG, "DL_ACK_RECEIVED syncId=$syncId path=${item.uri.path}")
+        WearDataLayerSync.acknowledgeSyncItem(applicationContext, syncId, item.uri)
     }
 
     private fun handlePhoneSample(data: com.google.android.gms.wearable.DataMap) {
