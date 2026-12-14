@@ -12,6 +12,7 @@ import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 import org.json.JSONObject
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object WearDataLayerSync {
     private const val TAG = "AdimRotamSync"
     private const val TASK_TIMEOUT_SECONDS = 12L
-    private const val OUTBOX_BATCH_SIZE = 32
+    private const val OUTBOX_BATCH_SIZE = 8
     private const val FORCED_REPLAY_COOLDOWN_MILLIS = 60_000L
     private const val NORMAL_RETRY_MILLIS = 30_000L
 
@@ -95,6 +96,36 @@ internal object WearDataLayerSync {
         }
     }
 
+    /**
+     * Flushes a bounded batch on the same serial executor as normal sends. WorkManager calls this
+     * so a process death does not erase the retry schedule; false means the durable queue remains.
+     */
+    fun flushPendingFromWorker(context: Context): Boolean {
+        val app = context.applicationContext
+        val completion = CompletableFuture<Boolean>()
+        executor.execute {
+            val store = WearLocalStore(app)
+            try {
+                drainOutbox(app, store)
+                completion.complete(store.pendingSyncCount() == 0)
+            } catch (error: Exception) {
+                Log.w(TAG, "Persistent outbox worker could not flush the queue.", error)
+                completion.complete(false)
+            } finally {
+                store.close()
+            }
+        }
+        return try {
+            completion.get(3L, TimeUnit.MINUTES)
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (error: Exception) {
+            Log.w(TAG, "Persistent outbox worker timed out; queued records are retained.", error)
+            false
+        }
+    }
+
     fun acknowledgeSyncItem(context: Context, syncId: String) {
         if (syncId.isBlank()) return
         withStore(context, "acknowledge phone-applied item") { _, store ->
@@ -113,6 +144,10 @@ internal object WearDataLayerSync {
             try {
                 action(app, store)
                 drainOutbox(app, store)
+                if (store.pendingSyncCount() > 0) {
+                    runCatching { WearOutboxWorker.enqueue(app) }
+                        .onFailure { Log.w(TAG, "Could not schedule persistent outbox work.", it) }
+                }
             } catch (error: Exception) {
                 Log.w(TAG, "Wear sync operation failed: $operation", error)
                 scheduleDrain(app, NORMAL_RETRY_MILLIS)
