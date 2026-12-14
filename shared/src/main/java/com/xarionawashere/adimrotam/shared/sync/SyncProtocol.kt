@@ -7,6 +7,7 @@ import java.util.UUID
 object SyncPaths {
     const val STEP_SAMPLE_PREFIX = "/adimrotam/step-samples/"
     const val DAILY_GOAL_PREFIX = "/adimrotam/settings/daily-goal/"
+    const val WORKOUT_PREFIX = "/adimrotam/workouts/"
     const val WATCH_STATUS = "/adimrotam/watch-status"
     const val PING = "/adimrotam/ping"
     const val PONG = "/adimrotam/pong"
@@ -18,6 +19,10 @@ object SyncDataKeys {
     const val START_TIME = "start_time"
     const val END_TIME = "end_time"
     const val STEP_COUNT = "step_count"
+    const val DURATION_SECONDS = "duration_seconds"
+    const val DISTANCE_METERS = "distance_meters"
+    const val CALORIES = "calories"
+    const val STATUS = "status"
     const val UPDATED_AT = "updated_at"
     const val WATCH_ON_BODY = "watch_on_body"
     const val WATCH_ON_BODY_KNOWN = "watch_on_body_known"
