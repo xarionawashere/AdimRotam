@@ -246,29 +246,24 @@ internal class LocalFitnessStore(context: Context) :
     /** Returns the local goal and its last-writer-wins metadata. */
     fun getDailyGoalSettings(): SharedSettings {
         val currentGoal = getDailyGoal()
-        var updatedAt = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, -1L)
-        var source = DeviceSource.fromWireValue(preferences.getString(KEY_DAILY_GOAL_UPDATED_BY, null))
+        val storedUpdatedAt = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, -1L)
+        val source = DeviceSource.fromWireValue(preferences.getString(KEY_DAILY_GOAL_UPDATED_BY, null))
             ?: DeviceSource.PHONE
-        if (updatedAt < 0L) {
-            // An untouched default must not override a custom goal set on the watch.
-            updatedAt = if (preferences.contains(KEY_DAILY_GOAL)) System.currentTimeMillis() else 0L
-            source = DeviceSource.PHONE
-            if (updatedAt > 0L) {
-                preferences.edit().putLong(KEY_DAILY_GOAL_UPDATED_AT, updatedAt)
-                    .putString(KEY_DAILY_GOAL_UPDATED_BY, source.wireValue).apply()
-            }
+        if (storedUpdatedAt < 0L) {
+            // Legacy goals have no trustworthy edit time. Do not stamp them as newer than a
+            // real goal change arriving from the watch; otherwise the first sync can reject it.
+            preferences.edit().putLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
+                .putString(KEY_DAILY_GOAL_UPDATED_BY, source.wireValue).apply()
+            return SharedSettings(currentGoal, 0L, source)
         }
-        return SharedSettings(currentGoal, updatedAt, source)
+        return SharedSettings(currentGoal, storedUpdatedAt, source)
     }
 
     /** Applies remote settings without echoing them as a new local edit. */
     fun applySyncedDailyGoal(settings: SharedSettings): Boolean {
         if (!settings.isValid()) return false
         val local = getDailyGoalSettings()
-        val incomingWins = settings.updatedAtMillis > local.updatedAtMillis ||
-            (settings.updatedAtMillis == local.updatedAtMillis &&
-                settings.updatedBy.wireValue > local.updatedBy.wireValue)
-        if (!incomingWins) return false
+        if (!settings.isNewerThan(local)) return false
         preferences.edit()
             .putInt(KEY_DAILY_GOAL, settings.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
             .putLong(KEY_DAILY_GOAL_UPDATED_AT, settings.updatedAtMillis)
