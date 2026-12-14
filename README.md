@@ -55,7 +55,7 @@ Durumlar uygulama kaynak koduna göre verilmiştir. **Uygulandı**, temel kod yo
 | Telefon | Otomatik yürüyüş algılama | **Kısmen uygulandı** | Adım takip hizmeti çalışırken 2 dakika içinde en az 45 adım görülmesi oturum başlatabilir. Eşik tabanlıdır ve yanlış pozitif üretebilir. |
 | Telefon | Çevrimdışı sesli koçluk | **Kısmen uygulandı** | Kilometre başına konuşma için cihazda ağ gerektirmeyen Türkçe TTS sesi bulunmalıdır. Böyle bir ses yoksa çevrimiçi sese geçilmez. |
 | Telefon + saat | Adım ve hedef eşitlemesi | **Kısmen uygulandı** | Wearable Data Layer üzerinden adım örnek aralıkları ve günlük hedef iki yönde aktarılır. Çakışan örnekler ortak birleştirme kuralıyla ele alınır; fiziksel cihazlarla uçtan uca doğrulama gerekir. |
-| Telefon | Saat durumu ekranı | **Kısmen uygulandı** | Son durum/aktarım, pil, şarj durumu, model, uygulama sürümü, adım toplamları, hedef karşılaştırması ve PING/PONG ölçümü gösterilebilir. Saat bağlantıda değilse son rapor eski olabilir. |
+| Telefon | Saat durumu ekranı | **Kısmen uygulandı** | Son durum raporunun yaşı 5 dakikayı aşarsa ekranda açıkça eski olarak işaretlenir; yenileme PING/PONG kontrolünü ve saat tarafında yeni durum raporu yayınını tetikler. Pil, adım kaynağı ve hedef alanlarının gerçek cihazdaki güncelliği ile kopma/yeniden bağlanma davranışı fiziksel test gerektirir. |
 | Wear OS | Pasif adım toplama | **Kısmen uygulandı** | Health Services kullanılır; saat desteği, etkinlik tanıma izni ve sistem servisinin çalışması gerekir. Destek/izin hataları durum olarak kaydedilir. |
 | Wear OS | Beş sayfalı arayüz | **Uygulandı** | Adımlar, Aktif Yürüyüş, Bugün, Saat Durumu ve Günlük Hedef sayfaları; koyu tema, hedef halkası ve AdımRotam vektör logosu. Farklı ekranlarda kullanılabilirlik testi gerekir. |
 | Wear OS | Saatte yürüyüş oturumu | **Kısmen uygulandı** | Saat üzerinde başlatma, duraklatma/devam ve bitirme ile süre/adım özeti yerel tutulur. Bu oturum GPS rotası olarak kaydedilmez ve tam yürüyüş kaydı telefona aktarılmaz. |
@@ -157,4 +157,5 @@ Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkl
 - [ ] Wear OS'ta etkinlik tanıma izni, Health Services desteği, yeniden başlatma ve ambient ekran durumlarını dene.
 - [ ] Saat ve telefonu eşleştir; çevrimdışı/yeniden bağlantı senaryosunda adım ve hedeflerin eşitlenmesini kontrol et.
 - [ ] İki cihazda adım sayımı aynı anda çalışırken günlük toplamın iki katına çıkmadığını dene.
-- [ ] Saat durumu ekranında pil/şarj, son rapor, hedef uyumu ve PING/PONG ölçümünün gerçek saatte nasıl davrandığını gözlemle.
+- [ ] Saat durumu ekranında pil/şarj, son rapor, hedef uyumu ve PING/PONG ölçümünü gerçek saatte doğrula; rapor 5 dakikadan eskiyken uyarı gösterildiğini ve Yenile'nin yeni rapor istediğini kontrol et.
+- [ ] Telefon-saat bağlantısını kesip yeniden kur; son raporun eski/yenilendi durumlarını, günlük hedefin iki yönde uzlaşmasını ve aynı anda iki cihaz adım sayarken birleşik toplamı karşılaştır.
