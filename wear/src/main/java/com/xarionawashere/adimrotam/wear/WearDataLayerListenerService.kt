@@ -42,7 +42,6 @@ internal class WearDataLayerListenerService : WearableListenerService() {
                 val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) ?: return
                 // Only phone-originated intervals are applied here; the watch owns its own samples.
                 if (source != DeviceSource.PHONE) return
-                recordPhoneSync(source)
                 val known = data.getBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, false)
                 val sample = StepSampleWindow(
                     id = id,
@@ -59,12 +58,14 @@ internal class WearDataLayerListenerService : WearableListenerService() {
                         if (it) WearDeviceStatusReporter.publish(applicationContext, store)
                     }
                 } finally { store.close() }
-                if (inserted) broadcastRefresh()
+                if (inserted) {
+                    recordPhoneSync(source)
+                    broadcastRefresh()
+                }
             }
             path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
                 val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
                 if (source != DeviceSource.PHONE) return
-                recordPhoneSync(source)
                 val settings = SharedSettings(
                     dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
                     updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
@@ -76,7 +77,10 @@ internal class WearDataLayerListenerService : WearableListenerService() {
                         if (it) WearDeviceStatusReporter.publish(applicationContext, store)
                     }
                 } finally { store.close() }
-                if (changed) broadcastRefresh()
+                if (changed) {
+                    recordPhoneSync(source)
+                    broadcastRefresh()
+                }
             }
         }
     }
@@ -86,7 +90,7 @@ internal class WearDataLayerListenerService : WearableListenerService() {
             // A phone refresh also retries locally retained watch intervals. The receiver is
             // idempotent by stable sample ID; this recovers from earlier rejected/missed events.
             WearDataLayerSync.publishLocalState(applicationContext, force = true)
-            recordPhoneSync(DeviceSource.PHONE)
+            // PING verifies transport reachability; it is not a processed data sync.
             broadcastRefresh()
             // A phone refresh is also a request for a new snapshot, not just a latency probe.
             runCatching {
