@@ -53,6 +53,9 @@ internal class WearLocalStore(context: Context) :
             )
         """.trimIndent())
         putSetting(db, KEY_DAILY_GOAL, DEFAULT_DAILY_GOAL.toString(), 0L, DeviceSource.WATCH)
+        putSetting(db, KEY_AUTO_WALK_ENABLED, "false", 0L, DeviceSource.WATCH)
+        putSetting(db, KEY_VOICE_COACH_ENABLED, "false", 0L, DeviceSource.WATCH)
+        putSetting(db, KEY_PROFILE_AGE, "0", 0L, DeviceSource.WATCH)
         putSetting(db, KEY_HEALTH_STATUS, STATUS_NEEDS_PERMISSION, System.currentTimeMillis(), DeviceSource.WATCH)
         db.execSQL("CREATE INDEX index_step_samples_range ON step_samples(start_time, end_time)")
         db.execSQL("CREATE INDEX index_step_samples_source_time ON step_samples(source, start_time)")
@@ -269,41 +272,59 @@ internal class WearLocalStore(context: Context) :
         getSetting(KEY_DAILY_GOAL)?.toIntOrNull()?.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL) ?: DEFAULT_DAILY_GOAL
 
     fun getSharedSettings(): SharedSettings {
-        readableDatabase.query("settings", arrayOf("value", "updated_at", "updated_by"),
-            "key = ?", arrayOf(KEY_DAILY_GOAL), null, null, null, "1").use { cursor ->
-            if (!cursor.moveToFirst()) return SharedSettings(DEFAULT_DAILY_GOAL, 0L, DeviceSource.WATCH)
-            return SharedSettings(
-                dailyGoal = cursor.getString(0).toIntOrNull()?.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
-                    ?: DEFAULT_DAILY_GOAL,
-                updatedAtMillis = cursor.getLong(1),
-                updatedBy = DeviceSource.fromWireValue(cursor.getString(2)) ?: DeviceSource.WATCH
-            )
+        val goal = getSetting(KEY_DAILY_GOAL)?.toIntOrNull()
+            ?.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL) ?: DEFAULT_DAILY_GOAL
+        val revision = readableDatabase.query(
+            "settings", arrayOf("updated_at", "updated_by"),
+            "key = ?", arrayOf(KEY_DAILY_GOAL), null, null, null, "1"
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0) to
+                (DeviceSource.fromWireValue(cursor.getString(1)) ?: DeviceSource.WATCH)
+            else 0L to DeviceSource.WATCH
         }
+        return SharedSettings(
+            dailyGoal = goal,
+            updatedAtMillis = revision.first,
+            updatedBy = revision.second,
+            autoWalkEnabled = getSetting(KEY_AUTO_WALK_ENABLED)?.toBooleanStrictOrNull() ?: false,
+            voiceCoachEnabled = getSetting(KEY_VOICE_COACH_ENABLED)?.toBooleanStrictOrNull() ?: false,
+            profileAge = getSetting(KEY_PROFILE_AGE)?.toIntOrNull()?.coerceIn(0, 110) ?: 0
+        )
     }
 
     fun setDailyGoal(goal: Int) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            putSetting(db, KEY_DAILY_GOAL, goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL).toString(),
-                System.currentTimeMillis(), DeviceSource.WATCH)
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        val current = getSharedSettings()
+        val updated = current.copy(
+            dailyGoal = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL),
+            updatedAtMillis = maxOf(System.currentTimeMillis(), current.updatedAtMillis + 1L),
+            updatedBy = DeviceSource.WATCH
+        )
+        saveSharedSettings(updated)
     }
 
-    /** Applies remote settings without creating a new local revision or sync loop. */
+    /** Applies remote settings as one revision, without creating a sync loop. */
     fun applySharedSettings(settings: SharedSettings): Boolean {
         if (!settings.isValid()) return false
         val local = getSharedSettings()
         if (!settings.isNewerThan(local)) return false
+        saveSharedSettings(settings)
+        return true
+    }
+
+    private fun saveSharedSettings(settings: SharedSettings) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             putSetting(db, KEY_DAILY_GOAL,
                 settings.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL).toString(),
                 settings.updatedAtMillis, settings.updatedBy)
+            putSetting(db, KEY_AUTO_WALK_ENABLED, settings.autoWalkEnabled.toString(),
+                settings.updatedAtMillis, settings.updatedBy)
+            putSetting(db, KEY_VOICE_COACH_ENABLED, settings.voiceCoachEnabled.toString(),
+                settings.updatedAtMillis, settings.updatedBy)
+            putSetting(db, KEY_PROFILE_AGE, settings.profileAge.coerceIn(0, 110).toString(),
+                settings.updatedAtMillis, settings.updatedBy)
             db.setTransactionSuccessful()
-            return true
         } finally { db.endTransaction() }
     }
 
@@ -397,6 +418,9 @@ internal class WearLocalStore(context: Context) :
         private const val DATABASE_VERSION = 4
         private val SYNC_KINDS = setOf("step_sample", "daily_goal", "workout")
         private const val KEY_DAILY_GOAL = "daily_goal"
+        private const val KEY_AUTO_WALK_ENABLED = "auto_walk_enabled"
+        private const val KEY_VOICE_COACH_ENABLED = "voice_coach_enabled"
+        private const val KEY_PROFILE_AGE = "profile_age"
         private const val KEY_HEALTH_STATUS = "health_status"
         private const val MAX_STEP_SAMPLE_DURATION_MILLIS = 24L * 60L * 60L * 1000L
         const val DEFAULT_DAILY_GOAL = 8_000

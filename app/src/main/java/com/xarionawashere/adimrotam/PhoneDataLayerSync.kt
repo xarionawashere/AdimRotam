@@ -9,12 +9,17 @@ import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
+import com.xarionawashere.adimrotam.domain.model.WorkoutSummary
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
+import org.json.JSONObject
 
 /** Phone side of Wear Data Layer synchronization. No custom socket, server, or account code. */
 internal object PhoneDataLayerSync {
@@ -25,6 +30,7 @@ internal object PhoneDataLayerSync {
     }
     private val replayedLocalState = AtomicBoolean(false)
     private val watchReplayRequestInFlight = AtomicBoolean(false)
+    private val lastLiveWorkoutRevision = AtomicLong(0L)
     private val retryDelaysMillis = longArrayOf(1_000L, 5_000L, 15_000L, 30_000L)
 
     fun publishStepSample(context: Context, sample: StepSampleWindow) {
@@ -34,6 +40,133 @@ internal object PhoneDataLayerSync {
     fun publishSettings(context: Context, settings: SharedSettings) {
         if (!settings.isValid()) return
         executor.execute { publishSettingsNow(context.applicationContext, settings) }
+    }
+
+    /** Publish the complete phone-owned live session as one revisioned DataItem. */
+    fun publishLiveWorkoutRecord(context: Context, record: SharedWorkoutRecord) {
+        if (!record.isValid() || record.source != DeviceSource.PHONE) return
+        executor.execute { publishLiveWorkoutRecordNow(context.applicationContext, record, 0) }
+    }
+
+    /** Phone GPS supplements a watch-owned session without replacing its lifecycle authority. */
+    fun publishWorkoutMetrics(
+        context: Context,
+        sessionId: String,
+        steps: Int,
+        distanceMeters: Double,
+        durationSeconds: Long,
+        paused: Boolean
+    ) {
+        if (sessionId.isBlank() || steps < 0 || !distanceMeters.isFinite() ||
+            distanceMeters < 0.0 || durationSeconds < 0L
+        ) return
+        val app = context.applicationContext
+        executor.execute {
+            val updatedAt = maxOf(System.currentTimeMillis(), lastLiveWorkoutRevision.incrementAndGet())
+            val request = PutDataMapRequest.create(SyncPaths.WORKOUT_METRICS_PREFIX + sessionId).apply {
+                dataMap.putString(SyncDataKeys.SESSION_ID, sessionId)
+                dataMap.putString(SyncDataKeys.SOURCE, DeviceSource.PHONE.wireValue)
+                dataMap.putInt(SyncDataKeys.STEP_COUNT, steps)
+                dataMap.putDouble(SyncDataKeys.DISTANCE_METERS, distanceMeters)
+                dataMap.putLong(SyncDataKeys.DURATION_SECONDS, durationSeconds)
+                dataMap.putBoolean(SyncDataKeys.PAUSED, paused)
+                dataMap.putLong(SyncDataKeys.UPDATED_AT, updatedAt)
+            }.asPutDataRequest().setUrgent()
+            runCatching {
+                Wearable.getDataClient(app).putDataItem(request)
+                    .addOnFailureListener {
+                        Log.w(TAG, "Phone metrics for watch workout $sessionId could not be published.", it)
+                    }
+            }.onFailure {
+                Log.w(TAG, "Phone metrics for watch workout $sessionId could not be queued.", it)
+            }
+        }
+    }
+
+    /** Sends an explicit lifecycle command to the paired watch for a watch-owned workout. */
+    fun sendWorkoutCommand(context: Context, sessionId: String, command: String) {
+        if (sessionId.isBlank() || command !in setOf("PAUSE", "RESUME", "FINISH")) return
+        val app = context.applicationContext
+        executor.execute {
+            runCatching {
+                val nodes = Tasks.await(
+                    Wearable.getNodeClient(app).connectedNodes,
+                    TASK_TIMEOUT_SECONDS,
+                    TimeUnit.SECONDS
+                )
+                check(nodes.isNotEmpty()) { "Saat bağlı değil." }
+                val payload = JSONObject()
+                    .put(SyncDataKeys.SESSION_ID, sessionId)
+                    .put(SyncDataKeys.COMMAND, command)
+                    .put(SyncDataKeys.COMMAND_ID, UUID.randomUUID().toString())
+                    .toString().toByteArray(Charsets.UTF_8)
+                nodes.forEach { node ->
+                    Tasks.await(
+                        Wearable.getMessageClient(app).sendMessage(
+                            node.id, SyncPaths.WORKOUT_COMMAND, payload
+                        ),
+                        TASK_TIMEOUT_SECONDS,
+                        TimeUnit.SECONDS
+                    )
+                }
+            }.onFailure {
+                PhoneWatchStatusRepository.recordSyncError(app, "Saat yürüyüş komutu gönderilemedi: ${it.message}")
+                Log.w(TAG, "Could not deliver workout command $command for $sessionId.", it)
+            }
+        }
+    }
+
+    private fun publishLiveWorkoutRecordNow(
+        context: Context,
+        record: SharedWorkoutRecord,
+        attempt: Int
+    ) {
+        val revision = maxOf(
+            System.currentTimeMillis(),
+            lastLiveWorkoutRevision.incrementAndGet(),
+            record.updatedAtMillis
+        )
+        val current = record.copy(updatedAtMillis = revision)
+        val request = PutDataMapRequest.create(SyncPaths.WORKOUT_PREFIX + current.id).apply {
+            dataMap.putString(SyncDataKeys.ID, current.id)
+            dataMap.putString(SyncDataKeys.SOURCE, current.source.wireValue)
+            dataMap.putLong(SyncDataKeys.START_TIME, current.startedAtMillis)
+            dataMap.putLong(SyncDataKeys.END_TIME, current.endedAtMillis ?: 0L)
+            dataMap.putLong(SyncDataKeys.DURATION_SECONDS, current.durationSeconds)
+            dataMap.putDouble(SyncDataKeys.DISTANCE_METERS, current.distanceMeters)
+            dataMap.putInt(SyncDataKeys.STEP_COUNT, current.steps)
+            dataMap.putInt(SyncDataKeys.CALORIES, current.calories)
+            dataMap.putString(SyncDataKeys.STATUS, current.status)
+            dataMap.putBoolean(SyncDataKeys.PAUSED, current.paused)
+            dataMap.putLong(SyncDataKeys.UPDATED_AT, current.updatedAtMillis)
+            dataMap.putString(SyncDataKeys.SYNC_ID, current.id)
+            dataMap.putLong(SyncDataKeys.TRANSFER_REVISION, current.updatedAtMillis)
+        }.asPutDataRequest().setUrgent()
+        runCatching {
+            Wearable.getDataClient(context).putDataItem(request)
+                .addOnFailureListener { error ->
+                    if (attempt < retryDelaysMillis.size) {
+                        executor.schedule({
+                            publishLiveWorkoutRecordNow(context, current, attempt + 1)
+                        }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
+                    } else {
+                        PhoneWatchStatusRepository.recordSyncError(
+                            context, "Canlı yürüyüş saate aktarılamadı: ${error.message}"
+                        )
+                        Log.w(TAG, "Live workout transfer failed after retries (${current.id}).", error)
+                    }
+                }
+        }.onFailure { error ->
+            if (attempt < retryDelaysMillis.size) {
+                executor.schedule({
+                    publishLiveWorkoutRecordNow(context, current, attempt + 1)
+                }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
+            } else {
+                PhoneWatchStatusRepository.recordSyncError(
+                    context, "Canlı yürüyüş saate aktarılamadı: ${error.message}"
+                )
+            }
+        }
     }
 
     /**
@@ -178,6 +311,9 @@ internal object PhoneDataLayerSync {
             dataMap.putInt(SyncDataKeys.DAILY_GOAL, settings.dailyGoal)
             dataMap.putLong(SyncDataKeys.UPDATED_AT, settings.updatedAtMillis)
             dataMap.putString(SyncDataKeys.UPDATED_BY, settings.updatedBy.wireValue)
+            dataMap.putBoolean(SyncDataKeys.AUTO_WALK_ENABLED, settings.autoWalkEnabled)
+            dataMap.putBoolean(SyncDataKeys.VOICE_COACH_ENABLED, settings.voiceCoachEnabled)
+            dataMap.putInt(SyncDataKeys.PROFILE_AGE, settings.profileAge)
         }.asPutDataRequest().setUrgent()
 
         runCatching {

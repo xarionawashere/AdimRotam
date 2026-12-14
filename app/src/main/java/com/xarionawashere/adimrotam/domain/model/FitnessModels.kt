@@ -21,7 +21,9 @@ internal data class WorkoutSummary(
     val status: String,
     val isPaused: Boolean,
     val activeSinceMillis: Long?,
-    val note: String?
+    val note: String?,
+    /** Non-null for a workout whose lifecycle is owned by the paired Wear OS session. */
+    val wearWorkoutId: String? = null
 ) {
     val isInProgress: Boolean get() = status == STATUS_IN_PROGRESS
 

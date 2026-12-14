@@ -8,6 +8,8 @@ object SyncPaths {
     const val STEP_SAMPLE_PREFIX = "/adimrotam/step-samples/"
     const val DAILY_GOAL_PREFIX = "/adimrotam/settings/daily-goal/"
     const val WORKOUT_PREFIX = "/adimrotam/workouts/"
+    const val WORKOUT_METRICS_PREFIX = "/adimrotam/workout-metrics/"
+    const val WORKOUT_COMMAND = "/adimrotam/workout-command"
     const val WATCH_STATUS = "/adimrotam/watch-status"
     const val PING = "/adimrotam/ping"
     const val PONG = "/adimrotam/pong"
@@ -29,6 +31,13 @@ object SyncDataKeys {
     const val WATCH_ON_BODY_KNOWN = "watch_on_body_known"
     const val DAILY_GOAL = "daily_goal"
     const val UPDATED_BY = "updated_by"
+    const val AUTO_WALK_ENABLED = "auto_walk_enabled"
+    const val VOICE_COACH_ENABLED = "voice_coach_enabled"
+    const val PROFILE_AGE = "profile_age"
+    const val PAUSED = "paused"
+    const val SESSION_ID = "session_id"
+    const val COMMAND = "command"
+    const val COMMAND_ID = "command_id"
     const val SYNC_ID = "sync_id"
     const val ORIGIN_NODE_ID = "origin_node_id"
     const val TRANSFER_REVISION = "transfer_revision"
@@ -81,9 +90,13 @@ data class SyncEnvelope(
 data class SharedSettings(
     val dailyGoal: Int,
     val updatedAtMillis: Long,
-    val updatedBy: DeviceSource
+    val updatedBy: DeviceSource,
+    val autoWalkEnabled: Boolean = false,
+    val voiceCoachEnabled: Boolean = false,
+    val profileAge: Int = 0
 ) {
-    fun isValid(): Boolean = dailyGoal in 1_000..100_000 && updatedAtMillis > 0L
+    fun isValid(): Boolean =
+        dailyGoal in 1_000..100_000 && profileAge in 0..110 && updatedAtMillis > 0L
 
     /** Deterministic last-writer-wins comparison; timestamp 0 represents legacy data with no edit time. */
     fun isNewerThan(current: SharedSettings): Boolean =
@@ -102,7 +115,8 @@ data class SharedWorkoutRecord(
     val steps: Int,
     val calories: Int,
     val status: String,
-    val updatedAtMillis: Long
+    val updatedAtMillis: Long,
+    val paused: Boolean = false
 ) {
     fun isValid(): Boolean =
         id.isNotBlank() && startedAtMillis > 0L &&
@@ -111,5 +125,6 @@ data class SharedWorkoutRecord(
             durationSeconds >= 0L && distanceMeters.isFinite() && distanceMeters >= 0.0 &&
             steps >= 0 && calories >= 0 &&
             status in setOf("IN_PROGRESS", "COMPLETED", "CANCELLED") &&
+            (status == "IN_PROGRESS" || !paused) &&
             updatedAtMillis > 0L
 }

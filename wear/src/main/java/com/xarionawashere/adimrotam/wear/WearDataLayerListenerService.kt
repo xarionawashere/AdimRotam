@@ -38,6 +38,8 @@ internal class WearDataLayerListenerService : WearableListenerService() {
         val data = DataMapItem.fromDataItem(item).dataMap
         when {
             path.startsWith(SyncPaths.STEP_SAMPLE_PREFIX) -> handlePhoneSample(data)
+            path.startsWith(SyncPaths.WORKOUT_PREFIX) -> handlePhoneWorkout(data)
+            path.startsWith(SyncPaths.WORKOUT_METRICS_PREFIX) -> handlePhoneWorkoutMetrics(data)
             path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> handlePhoneGoal(data)
         }
     }
@@ -74,15 +76,21 @@ internal class WearDataLayerListenerService : WearableListenerService() {
     private fun handlePhoneGoal(data: com.google.android.gms.wearable.DataMap) {
         val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
         if (source != DeviceSource.PHONE) return
-        val settings = SharedSettings(
-            dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
-            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
-            updatedBy = source
-        )
-        if (!settings.isValid()) return
 
         val store = WearLocalStore(applicationContext)
         val (changed, current) = try {
+            val local = store.getSharedSettings()
+            val settings = SharedSettings(
+                dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
+                updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
+                updatedBy = source,
+                autoWalkEnabled = if (data.containsKey(SyncDataKeys.AUTO_WALK_ENABLED))
+                    data.getBoolean(SyncDataKeys.AUTO_WALK_ENABLED) else local.autoWalkEnabled,
+                voiceCoachEnabled = if (data.containsKey(SyncDataKeys.VOICE_COACH_ENABLED))
+                    data.getBoolean(SyncDataKeys.VOICE_COACH_ENABLED) else local.voiceCoachEnabled,
+                profileAge = if (data.containsKey(SyncDataKeys.PROFILE_AGE))
+                    data.getInt(SyncDataKeys.PROFILE_AGE) else local.profileAge
+            )
             store.applySharedSettings(settings) to store.getSharedSettings()
         } finally {
             store.close()

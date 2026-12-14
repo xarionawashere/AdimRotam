@@ -241,42 +241,70 @@ internal class LocalFitnessStore(context: Context) :
 
     override fun setDailyGoal(goal: Int) {
         val normalized = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
-        val updatedAt = System.currentTimeMillis()
-        preferences.edit()
-            .putInt(KEY_DAILY_GOAL, normalized)
-            .putLong(KEY_DAILY_GOAL_UPDATED_AT, updatedAt)
-            .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
-            .apply()
-        PhoneDataLayerSync.publishSettings(appContext, SharedSettings(normalized, updatedAt, DeviceSource.PHONE))
+        if (normalized == getDailyGoal()) return
+        preferences.edit().putInt(KEY_DAILY_GOAL, normalized).apply()
+        publishChangedSharedSettings()
         // A changed target affects the widget even when no new step event arrives.
         StepWidgetProvider.refreshAll(appContext)
     }
 
-    /** Returns the local goal and its last-writer-wins metadata. */
+    /** Returns all cross-device preferences under one last-writer-wins revision. */
     fun getDailyGoalSettings(): SharedSettings {
         val currentGoal = getDailyGoal()
         val storedUpdatedAt = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, -1L)
         val source = DeviceSource.fromWireValue(preferences.getString(KEY_DAILY_GOAL_UPDATED_BY, null))
             ?: DeviceSource.PHONE
         if (storedUpdatedAt < 0L) {
-            // Legacy goals have no trustworthy edit time. Do not stamp them as newer than a
-            // real goal change arriving from the watch; otherwise the first sync can reject it.
+            // Legacy preferences have no trustworthy revision. Do not make them win over an
+            // actual edit received from the paired watch.
             preferences.edit().putLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
                 .putString(KEY_DAILY_GOAL_UPDATED_BY, source.wireValue).apply()
-            return SharedSettings(currentGoal, 0L, source)
+            return SharedSettings(
+                dailyGoal = currentGoal,
+                updatedAtMillis = 0L,
+                updatedBy = source,
+                autoWalkEnabled = isAutoWalkEnabled(),
+                voiceCoachEnabled = isVoiceCoachEnabled(),
+                profileAge = getProfileAge()
+            )
         }
-        return SharedSettings(currentGoal, storedUpdatedAt, source)
+        return SharedSettings(
+            dailyGoal = currentGoal,
+            updatedAtMillis = storedUpdatedAt,
+            updatedBy = source,
+            autoWalkEnabled = isAutoWalkEnabled(),
+            voiceCoachEnabled = isVoiceCoachEnabled(),
+            profileAge = getProfileAge()
+        )
     }
 
-    /** Applies remote settings without echoing them as a new local edit. */
+    private fun publishChangedSharedSettings() {
+        val lastRevision = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
+        val revision = maxOf(System.currentTimeMillis(), lastRevision + 1L)
+        preferences.edit()
+            .putLong(KEY_DAILY_GOAL_UPDATED_AT, revision)
+            .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
+            .apply()
+        PhoneDataLayerSync.publishSettings(appContext, getDailyGoalSettings())
+    }
+
+    /** Applies all shared preferences from one revision without echoing it. */
     fun applySyncedDailyGoal(settings: SharedSettings): Boolean {
         if (!settings.isValid()) return false
         val local = getDailyGoalSettings()
         if (!settings.isNewerThan(local)) return false
-        preferences.edit()
+        val editor = preferences.edit()
             .putInt(KEY_DAILY_GOAL, settings.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
             .putLong(KEY_DAILY_GOAL_UPDATED_AT, settings.updatedAtMillis)
-            .putString(KEY_DAILY_GOAL_UPDATED_BY, settings.updatedBy.wireValue).apply()
+            .putString(KEY_DAILY_GOAL_UPDATED_BY, settings.updatedBy.wireValue)
+            .putBoolean(KEY_AUTO_WALK, settings.autoWalkEnabled)
+            .putBoolean(KEY_VOICE_COACH, settings.voiceCoachEnabled)
+            .putInt(KEY_PROFILE_AGE, settings.profileAge.coerceIn(0, 110))
+        if (!settings.autoWalkEnabled) {
+            editor.remove(KEY_AUTO_WINDOW_START).remove(KEY_AUTO_WINDOW_STEPS)
+        }
+        editor.apply()
+        StepWidgetProvider.refreshAll(appContext)
         return true
     }
 
@@ -471,13 +499,19 @@ internal class LocalFitnessStore(context: Context) :
                 put("started_at", record.startedAtMillis)
                 put("ended_at", record.endedAtMillis)
                 put("duration_seconds", record.durationSeconds)
-                if (record.status == WorkoutSummary.STATUS_IN_PROGRESS) put("active_since", record.startedAtMillis)
-                else putNull("active_since")
+                if (record.status == WorkoutSummary.STATUS_IN_PROGRESS && !record.paused) {
+                    // The synced duration already includes all completed active segments. Start
+                    // this device's local ticker at the received revision instead of counting
+                    // the entire workout duration a second time.
+                    put("active_since", System.currentTimeMillis())
+                } else {
+                    putNull("active_since")
+                }
                 put("distance_meters", record.distanceMeters)
                 put("steps", record.steps)
                 put("calories", record.calories)
                 put("status", record.status)
-                put("is_paused", if (record.status == WorkoutSummary.STATUS_IN_PROGRESS) 0 else 1)
+                put("is_paused", if (record.status != WorkoutSummary.STATUS_IN_PROGRESS || record.paused) 1 else 0)
                 put("note", if (record.distanceMeters > 0.0) "Wear OS yürüyüşü · rota noktaları saatte saklanmadı"
                     else "Wear OS yürüyüşü · mesafe adım verisinden tahmin edildi")
                 put("wear_workout_id", record.id)
@@ -817,18 +851,29 @@ internal class LocalFitnessStore(context: Context) :
     // ---- Automatic walk and voice-coach preferences ----
     override fun isAutoWalkEnabled(): Boolean = preferences.getBoolean(KEY_AUTO_WALK, false)
     override fun setAutoWalkEnabled(enabled: Boolean) {
+        if (isAutoWalkEnabled() == enabled) return
         preferences.edit()
             .putBoolean(KEY_AUTO_WALK, enabled)
             .remove(KEY_AUTO_WINDOW_START)
             .remove(KEY_AUTO_WINDOW_STEPS)
             .apply()
+        publishChangedSharedSettings()
     }
 
     override fun isVoiceCoachEnabled(): Boolean = preferences.getBoolean(KEY_VOICE_COACH, false)
-    override fun setVoiceCoachEnabled(enabled: Boolean) { preferences.edit().putBoolean(KEY_VOICE_COACH, enabled).apply() }
+    override fun setVoiceCoachEnabled(enabled: Boolean) {
+        if (isVoiceCoachEnabled() == enabled) return
+        preferences.edit().putBoolean(KEY_VOICE_COACH, enabled).apply()
+        publishChangedSharedSettings()
+    }
 
     override fun getProfileAge(): Int = preferences.getInt(KEY_PROFILE_AGE, 0).coerceIn(0, 110)
-    override fun setProfileAge(age: Int) { preferences.edit().putInt(KEY_PROFILE_AGE, age.coerceIn(0, 110)).apply() }
+    override fun setProfileAge(age: Int) {
+        val normalized = age.coerceIn(0, 110)
+        if (getProfileAge() == normalized) return
+        preferences.edit().putInt(KEY_PROFILE_AGE, normalized).apply()
+        publishChangedSharedSettings()
+    }
 
     /** Returns true once a conservative step-cadence threshold suggests a new walk. */
     fun shouldAutoStartWalk(nowMillis: Long, stepDelta: Int): Boolean {
@@ -999,10 +1044,7 @@ internal class LocalFitnessStore(context: Context) :
             .apply()
 
         // A restored phone goal is a new local edit and must be reconciled with the watch.
-        PhoneDataLayerSync.publishSettings(
-            appContext,
-            SharedSettings(restoredGoal, now, DeviceSource.PHONE)
-        )
+        PhoneDataLayerSync.publishSettings(appContext, getDailyGoalSettings())
     }
 
     private fun validateBackupRowSemantics(table: String, row: JSONObject, rowIndex: Int) {
@@ -1151,7 +1193,9 @@ internal class LocalFitnessStore(context: Context) :
         isPaused = getInt(getColumnIndexOrThrow("is_paused")) != 0,
         activeSinceMillis = if (isNull(getColumnIndexOrThrow("active_since"))) null
         else getLong(getColumnIndexOrThrow("active_since")),
-        note = getString(getColumnIndexOrThrow("note"))
+        note = getString(getColumnIndexOrThrow("note")),
+        wearWorkoutId = getString(getColumnIndexOrThrow("wear_workout_id"))
+            ?.takeIf { it.isNotBlank() }
     )
 
     companion object {

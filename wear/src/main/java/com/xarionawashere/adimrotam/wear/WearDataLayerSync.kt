@@ -274,6 +274,12 @@ internal object WearDataLayerSync {
                     dataMap.putInt(SyncDataKeys.DAILY_GOAL, payload.getInt(SyncDataKeys.DAILY_GOAL))
                     dataMap.putLong(SyncDataKeys.UPDATED_AT, goalTime)
                     dataMap.putString(SyncDataKeys.UPDATED_BY, source)
+                    dataMap.putBoolean(SyncDataKeys.AUTO_WALK_ENABLED,
+                        payload.optBoolean(SyncDataKeys.AUTO_WALK_ENABLED, false))
+                    dataMap.putBoolean(SyncDataKeys.VOICE_COACH_ENABLED,
+                        payload.optBoolean(SyncDataKeys.VOICE_COACH_ENABLED, false))
+                    dataMap.putInt(SyncDataKeys.PROFILE_AGE,
+                        payload.optInt(SyncDataKeys.PROFILE_AGE, 0))
                     attachEnvelope(item, localNodeId)
                 }.asPutDataRequest().setUrgent()
             }
@@ -290,6 +296,8 @@ internal object WearDataLayerSync {
                     dataMap.putInt(SyncDataKeys.STEP_COUNT, payload.getInt(SyncDataKeys.STEP_COUNT))
                     dataMap.putInt(SyncDataKeys.CALORIES, payload.getInt(SyncDataKeys.CALORIES))
                     dataMap.putString(SyncDataKeys.STATUS, payload.getString(SyncDataKeys.STATUS))
+                    dataMap.putBoolean(SyncDataKeys.PAUSED,
+                        payload.optBoolean(SyncDataKeys.PAUSED, false))
                     dataMap.putLong(SyncDataKeys.UPDATED_AT, payload.getLong(SyncDataKeys.UPDATED_AT))
                     attachEnvelope(item, localNodeId)
                 }.asPutDataRequest().setUrgent()
@@ -329,6 +337,9 @@ internal object WearDataLayerSync {
         .put(SyncDataKeys.DAILY_GOAL, dailyGoal)
         .put(SyncDataKeys.UPDATED_AT, updatedAtMillis)
         .put(SyncDataKeys.UPDATED_BY, updatedBy.wireValue)
+        .put(SyncDataKeys.AUTO_WALK_ENABLED, autoWalkEnabled)
+        .put(SyncDataKeys.VOICE_COACH_ENABLED, voiceCoachEnabled)
+        .put(SyncDataKeys.PROFILE_AGE, profileAge)
 
     private fun SharedSettings.syncId(): String = "goal:$updatedAtMillis:${updatedBy.wireValue}"
 
@@ -342,6 +353,7 @@ internal object WearDataLayerSync {
         .put(SyncDataKeys.STEP_COUNT, steps)
         .put(SyncDataKeys.CALORIES, calories)
         .put(SyncDataKeys.STATUS, status)
+        .put(SyncDataKeys.PAUSED, paused)
         .put(SyncDataKeys.UPDATED_AT, updatedAtMillis)
 
     private fun SharedWorkoutRecord.syncId(): String = "workout:$id"

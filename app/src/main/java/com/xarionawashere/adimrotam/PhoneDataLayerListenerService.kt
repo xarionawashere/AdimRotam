@@ -113,7 +113,8 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
             steps = data.getInt(SyncDataKeys.STEP_COUNT),
             calories = data.getInt(SyncDataKeys.CALORIES),
             status = status,
-            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT)
+            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
+            paused = data.getBoolean(SyncDataKeys.PAUSED, false)
         )
         if (!record.isValid()) return
         val store = LocalFitnessStore(applicationContext)
@@ -132,14 +133,21 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
     private fun handleDailyGoal(item: DataItem, data: DataMap) {
         val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
         if (source != DeviceSource.WATCH) return
-        val settings = SharedSettings(
-            dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
-            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
-            updatedBy = source
-        )
-        if (!settings.isValid()) return
         val store = LocalFitnessStore(applicationContext)
         val result = try {
+            val current = store.getDailyGoalSettings()
+            val settings = SharedSettings(
+                dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
+                updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
+                updatedBy = source,
+                autoWalkEnabled = if (data.containsKey(SyncDataKeys.AUTO_WALK_ENABLED))
+                    data.getBoolean(SyncDataKeys.AUTO_WALK_ENABLED) else current.autoWalkEnabled,
+                voiceCoachEnabled = if (data.containsKey(SyncDataKeys.VOICE_COACH_ENABLED))
+                    data.getBoolean(SyncDataKeys.VOICE_COACH_ENABLED) else current.voiceCoachEnabled,
+                profileAge = if (data.containsKey(SyncDataKeys.PROFILE_AGE))
+                    data.getInt(SyncDataKeys.PROFILE_AGE) else current.profileAge
+            )
+            if (!settings.isValid()) return
             val changed = store.applySyncedDailyGoal(settings)
             changed to store.getDailyGoalSettings()
         } finally {
