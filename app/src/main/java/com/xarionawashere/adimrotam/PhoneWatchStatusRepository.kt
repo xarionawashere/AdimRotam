@@ -53,6 +53,13 @@ internal object PhoneWatchStatusRepository {
         val nodeName: String? = null
     ) {
         val goalMatches: Boolean? get() = watchGoal?.let { it == phoneGoal }
+
+        /** The latest watch snapshot is data, not proof of a currently healthy transport. */
+        val statusAgeMillis: Long? get() = lastActiveMillis?.let { refreshedAtMillis - it }
+
+        /** A missing, future-dated, or older-than-five-minute snapshot must be shown as stale. */
+        val statusStale: Boolean
+            get() = WatchStatusFreshness.isStale(lastActiveMillis, refreshedAtMillis)
     }
 
     suspend fun refresh(context: Context, probePing: Boolean = false): Snapshot =
