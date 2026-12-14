@@ -5,6 +5,7 @@ import com.xarionawashere.adimrotam.domain.model.*
 import com.xarionawashere.adimrotam.domain.route.*
 import com.xarionawashere.adimrotam.domain.calculation.*
 import com.xarionawashere.adimrotam.PhoneDataLayerSync
+import com.xarionawashere.adimrotam.StepWidgetProvider
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
@@ -90,9 +91,8 @@ internal class LocalFitnessStore(context: Context) :
         db.execSQL("CREATE INDEX index_track_points_workout_time ON track_points(workout_id, timestamp)")
         createFeatureTables(db)
         createStepSamplesTable(db)
-        if (!preferences.contains(KEY_STEP_SYNC_CUTOFF_MILLIS)) {
-            preferences.edit().putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, System.currentTimeMillis()).apply()
-        }
+        // A fresh database has no legacy daily-step totals to protect. Leave the sync cutoff
+        // unset so samples already collected by the watch today can be imported on first launch.
     }
 
     private fun createFeatureTables(db: SQLiteDatabase) {
@@ -239,6 +239,8 @@ internal class LocalFitnessStore(context: Context) :
             .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
             .apply()
         PhoneDataLayerSync.publishSettings(appContext, SharedSettings(normalized, updatedAt, DeviceSource.PHONE))
+        // A changed target affects the widget even when no new step event arrives.
+        StepWidgetProvider.refreshAll(appContext)
     }
 
     /** Returns the local goal and its last-writer-wins metadata. */
@@ -313,6 +315,20 @@ internal class LocalFitnessStore(context: Context) :
         if (!sample.isValid() || sample.stepCount <= 0) return null
         val cutoff = preferences.getLong(KEY_STEP_SYNC_CUTOFF_MILLIS, 0L)
         if (cutoff <= 0L || sample.deviceSource == DeviceSource.PHONE || sample.startTimeMillis >= cutoff) return sample
+
+        // On an upgraded install, an old phone daily_steps total may already include this
+        // day's activity. Backfill same-day watch data only when the current total is fully
+        // explained by interval samples and therefore has no legacy phone-only baseline.
+        val zone = ZoneId.systemDefault()
+        val sampleDayKey = Instant.ofEpochMilli(sample.startTimeMillis).atZone(zone).toLocalDate().toString()
+        val legacyBaselineSteps = (
+            getStepsForDay(sampleDayKey) - mergedStepsForDay(readableDatabase, sampleDayKey)
+        ).coerceAtLeast(0)
+        if (StepSampleImportPolicy.shouldBackfillSameDaySampleBeforeCutoff(
+                sample.startTimeMillis, cutoff, legacyBaselineSteps, zone
+            )
+        ) return sample
+
         if (sample.endTimeMillis <= cutoff) return null
         val duration = sample.endTimeMillis - sample.startTimeMillis
         if (duration <= 0L) return null
@@ -795,58 +811,241 @@ internal class LocalFitnessStore(context: Context) :
             .put(KEY_AUTO_WALK, isAutoWalkEnabled())
             .put(KEY_VOICE_COACH, isVoiceCoachEnabled())
             .put(KEY_PROFILE_AGE, getProfileAge())
-        return JSONObject()
+        val json = JSONObject()
             .put("format", "adimrotam-local-backup")
             .put("schema_version", 1)
             .put("exported_at", System.currentTimeMillis())
             .put("tables", tableData)
             .put("settings", settings)
             .toString(2)
+        check(json.length <= MAX_BACKUP_JSON_CHARS) {
+            "Yedek boyutu güvenli sınırı aşıyor. Daha küçük bir yedek için eski rota kayıtlarını temizle."
+        }
+        return json
     }
 
     /** Replaces local data only after validating the backup envelope; the change is transactional. */
     override fun restoreBackupJson(json: String) {
-        val root = JSONObject(json)
-        require(root.optString("format") == "adimrotam-local-backup") { "Bu dosya AdımRotam yedeği değil." }
-        require(root.optInt("schema_version") == 1) { "Yedek biçimi bu uygulama sürümüyle uyumlu değil." }
-        val tables = root.getJSONObject("tables")
-        val requiredTables = listOf("daily_steps", "workouts", "track_points", "workout_samples",
-            "favorite_routes", "favorite_route_points")
-        requiredTables.forEach { require(tables.optJSONArray(it) != null) { "Yedekte $it tablosu eksik." } }
+        require(json.isNotBlank()) { "Yedek dosyası boş." }
+        require(json.length <= MAX_BACKUP_JSON_CHARS) {
+            "Yedek dosyası güvenli boyut sınırını aşıyor."
+        }
+        val root = runCatching { JSONObject(json) }.getOrElse {
+            throw IllegalArgumentException("Yedek dosyasının JSON biçimi okunamadı.", it)
+        }
+        require(root.optString("format") == "adimrotam-local-backup") {
+            "Bu dosya AdımRotam yedeği değil."
+        }
+        require(root.optInt("schema_version") == 1) {
+            "Yedek biçimi bu uygulama sürümüyle uyumlu değil."
+        }
+
+        val tables = root.optJSONObject("tables")
+            ?: throw IllegalArgumentException("Yedekte tablo verileri bulunamadı.")
+        val tableNames = BACKUP_TABLE_NAMES
+        require(tables.length() == tableNames.size && tableNames.all { tables.has(it) }) {
+            "Yedekte eksik veya tanınmayan veri tabloları var."
+        }
+
+        var totalRows = 0
+        tableNames.forEach { table ->
+            val rows = tables.optJSONArray(table)
+                ?: throw IllegalArgumentException("Yedekte $table tablosu eksik.")
+            val rowLimit = BACKUP_ROW_LIMITS[table] ?: MAX_BACKUP_TOTAL_ROWS
+            require(rows.length() <= rowLimit) {
+                "Yedekte $table tablosu güvenli kayıt sınırını aşıyor."
+            }
+            totalRows += rows.length()
+            require(totalRows <= MAX_BACKUP_TOTAL_ROWS) {
+                "Yedek çok fazla kayıt içeriyor; mevcut veriler korunarak işlem durduruldu."
+            }
+
+            val allowedColumns = BACKUP_TABLE_COLUMNS[table]
+                ?: throw IllegalArgumentException("Yedekte tanınmayan tablo: $table")
+            val requiredColumns = BACKUP_REQUIRED_COLUMNS[table].orEmpty()
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index)
+                    ?: throw IllegalArgumentException("$table tablosundaki ${index + 1}. kayıt geçersiz.")
+                val keys = row.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    require(key in allowedColumns) {
+                        "$table tablosunda tanınmayan alan bulundu: $key"
+                    }
+                    validateBackupColumnValue(table, row, index, key)
+                }
+                require(requiredColumns.all { row.has(it) }) {
+                    "$table tablosundaki ${index + 1}. kayıtta zorunlu alan eksik."
+                }
+                validateBackupRowSemantics(table, row, index)
+            }
+        }
+
+        val settings = root.optJSONObject("settings")
+            ?: throw IllegalArgumentException("Yedekte uygulama ayarları bulunamadı.")
+        require(settings.opt(KEY_DAILY_GOAL) is Number) { "Yedekte günlük hedef geçersiz." }
+        require(settings.opt(KEY_AUTO_WALK) is Boolean) { "Yedekte otomatik yürüyüş ayarı geçersiz." }
+        require(settings.opt(KEY_VOICE_COACH) is Boolean) { "Yedekte sesli koçluk ayarı geçersiz." }
+        require(settings.opt(KEY_PROFILE_AGE) is Number) { "Yedekte yaş bilgisi geçersiz." }
+        val restoredGoal = settings.getInt(KEY_DAILY_GOAL)
+        val restoredAge = settings.getInt(KEY_PROFILE_AGE)
+        require(restoredGoal in MIN_DAILY_GOAL..MAX_DAILY_GOAL) { "Yedekte günlük hedef aralık dışında." }
+        require(restoredAge in 0..110) { "Yedekte yaş bilgisi aralık dışında." }
+
+        // Validate the whole envelope before touching the database. All row changes, including
+        // synced step samples, happen in one SQLite transaction so a failed insert rolls back.
         val db = writableDatabase
         db.beginTransaction()
         try {
-            listOf("favorite_route_points", "favorite_routes", "workout_samples", "track_points", "workouts", "daily_steps")
-                .forEach { db.delete(it, null, null) }
-            listOf("daily_steps", "workouts", "track_points", "workout_samples", "favorite_routes", "favorite_route_points")
-                .forEach { table -> insertJsonRows(db, table, tables.getJSONArray(table)) }
+            listOf(
+                "favorite_route_points", "favorite_routes", "workout_samples",
+                "track_points", "workouts", "daily_steps", "step_samples"
+            ).forEach { db.delete(it, null, null) }
+
+            tableNames.forEach { table ->
+                insertJsonRows(db, table, tables.getJSONArray(table))
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        val settings = root.optJSONObject("settings") ?: JSONObject()
-        val restoredGoal = settings.optInt(KEY_DAILY_GOAL, DEFAULT_DAILY_GOAL).coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
+
+        val now = System.currentTimeMillis()
         preferences.edit()
             .putInt(KEY_DAILY_GOAL, restoredGoal)
-            .putLong(KEY_DAILY_GOAL_UPDATED_AT, System.currentTimeMillis())
+            .putLong(KEY_DAILY_GOAL_UPDATED_AT, now)
             .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
-            .putBoolean(KEY_AUTO_WALK, settings.optBoolean(KEY_AUTO_WALK, false))
-            .putBoolean(KEY_VOICE_COACH, settings.optBoolean(KEY_VOICE_COACH, false))
-            .putInt(KEY_PROFILE_AGE, settings.optInt(KEY_PROFILE_AGE, 0).coerceIn(0, 110))
-            .putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, System.currentTimeMillis())
+            .putBoolean(KEY_AUTO_WALK, settings.getBoolean(KEY_AUTO_WALK))
+            .putBoolean(KEY_VOICE_COACH, settings.getBoolean(KEY_VOICE_COACH))
+            .putInt(KEY_PROFILE_AGE, restoredAge)
+            .putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, now)
+            .putBoolean(KEY_TRACKING_ENABLED, false)
             .remove(KEY_LAST_RAW_STEPS)
-            .remove(KEY_LAST_RAW_DAY).apply()
-        writableDatabase.delete("step_samples", null, null)
-        setTrackingEnabled(false)
+            .remove(KEY_LAST_RAW_DAY)
+            .apply()
+
+        // A restored phone goal is a new local edit and must be reconciled with the watch.
+        PhoneDataLayerSync.publishSettings(
+            appContext,
+            SharedSettings(restoredGoal, now, DeviceSource.PHONE)
+        )
+    }
+
+    private fun validateBackupRowSemantics(table: String, row: JSONObject, rowIndex: Int) {
+        val prefix = "$table tablosundaki ${rowIndex + 1}. kayıt"
+        fun number(key: String): Double? =
+            if (row.isNull(key)) null else (row.opt(key) as? Number)?.toDouble()
+        fun integer(key: String): Long? = number(key)?.takeIf { it % 1.0 == 0.0 }?.toLong()
+        fun requireCoordinateRange() {
+            require(number("latitude")?.let { it in -90.0..90.0 } == true) {
+                "$prefix geçerli enlem içermiyor."
+            }
+            require(number("longitude")?.let { it in -180.0..180.0 } == true) {
+                "$prefix geçerli boylam içermiyor."
+            }
+        }
+        fun requireNonNegative(vararg fields: String) {
+            fields.forEach { field ->
+                require(number(field)?.let { it >= 0.0 } == true) {
+                    "$prefix $field alanı negatif veya eksik."
+                }
+            }
+        }
+
+        when (table) {
+            "daily_steps" -> {
+                require(runCatching { LocalDate.parse(row.getString("day_key")) }.isSuccess) {
+                    "$prefix geçerli gün anahtarı içermiyor."
+                }
+                requireNonNegative("steps", "updated_at")
+                require(integer("steps")?.let { it in 0L..Int.MAX_VALUE.toLong() } == true) {
+                    "$prefix adım sayısı sınır dışında."
+                }
+            }
+            "workouts" -> {
+                require(integer("id")?.let { it > 0L } == true) { "$prefix yürüyüş kimliği geçersiz." }
+                requireNonNegative("started_at", "duration_seconds", "distance_meters", "steps", "calories")
+                require(integer("steps") in 0L..Int.MAX_VALUE.toLong()) { "$prefix adım sayısı sınır dışında." }
+                require(integer("calories")?.let { it in 0L..Int.MAX_VALUE.toLong() } == true) { "$prefix kalori değeri sınır dışında." }
+                require(integer("is_paused")?.let { it in 0L..1L } == true) { "$prefix duraklatma değeri geçersiz." }
+                val startedAt = integer("started_at") ?: 0L
+                val endedAt = integer("ended_at")
+                require(endedAt == null || endedAt >= startedAt) {
+                    "$prefix bitiş zamanı başlangıç zamanından önce."
+                }
+            }
+            "track_points" -> {
+                require(integer("id")?.let { it > 0L } == true) { "$prefix nokta kimliği geçersiz." }
+                require(integer("workout_id")?.let { it > 0L } == true) { "$prefix yürüyüş bağı geçersiz." }
+                requireNonNegative("timestamp", "accuracy_meters", "distance_from_previous_meters")
+                require(number("speed_meters_per_second")?.let { it >= 0.0 } != false) {
+                    "$prefix hız değeri negatif."
+                }
+                requireCoordinateRange()
+            }
+            "workout_samples" -> {
+                require(integer("id")?.let { it > 0L } == true) { "$prefix örnek kimliği geçersiz." }
+                require(integer("workout_id")?.let { it > 0L } == true) { "$prefix yürüyüş bağı geçersiz." }
+                requireNonNegative("timestamp")
+                require(integer("heart_rate_bpm")?.let { it in 30L..240L } == true) { "$prefix nabız değeri 30–240 bpm aralığında olmalı." }
+            }
+            "favorite_routes" -> {
+                require(integer("id")?.let { it > 0L } == true) { "$prefix rota kimliği geçersiz." }
+                require(row.optString("name").isNotBlank()) { "$prefix rota adı boş." }
+                requireNonNegative("created_at", "distance_meters")
+                require(integer("source_workout_id")?.let { it > 0L } != false) {
+                    "$prefix kaynak yürüyüş kimliği geçersiz."
+                }
+            }
+            "favorite_route_points" -> {
+                require(integer("id")?.let { it > 0L } == true) { "$prefix nokta kimliği geçersiz." }
+                require(integer("route_id")?.let { it > 0L } == true) { "$prefix rota bağı geçersiz." }
+                requireNonNegative("ordinal", "timestamp", "accuracy_meters", "distance_from_previous_meters")
+                require(number("speed_meters_per_second")?.let { it >= 0.0 } != false) {
+                    "$prefix hız değeri negatif."
+                }
+                requireCoordinateRange()
+            }
+        }
+    }
+
+    private fun validateBackupColumnValue(table: String, row: JSONObject, rowIndex: Int, key: String) {
+        val location = "$table tablosundaki ${rowIndex + 1}. kayıt, $key alanı"
+        if (row.isNull(key)) {
+            require(key in BACKUP_NULLABLE_COLUMNS[table].orEmpty()) {
+                "$location boş bırakılamaz."
+            }
+            return
+        }
+
+        val value = row.get(key)
+        when {
+            key in BACKUP_INTEGER_COLUMNS[table].orEmpty() -> {
+                require(value is Number && value.toDouble().isFinite() &&
+                    value.toDouble() % 1.0 == 0.0
+                ) { "$location tam sayı olmalı." }
+            }
+            key in BACKUP_REAL_COLUMNS[table].orEmpty() -> {
+                require(value is Number && value.toDouble().isFinite()) {
+                    "$location geçerli bir sayı olmalı."
+                }
+            }
+            key in BACKUP_TEXT_COLUMNS[table].orEmpty() -> {
+                require(value is String) { "$location metin olmalı." }
+            }
+            else -> throw IllegalArgumentException("$location için veri türü tanımlı değil.")
+        }
     }
 
     private fun insertJsonRows(db: SQLiteDatabase, table: String, rows: JSONArray) {
+        val allowedColumns = BACKUP_TABLE_COLUMNS.getValue(table)
         for (index in 0 until rows.length()) {
             val jsonRow = rows.getJSONObject(index)
             val values = ContentValues()
             val keys = jsonRow.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
+                require(key in allowedColumns) { "$table tablosunda tanınmayan alan bulundu: $key" }
                 if (jsonRow.isNull(key)) {
                     values.putNull(key)
                 } else {
@@ -855,8 +1054,9 @@ internal class LocalFitnessStore(context: Context) :
                         is Int -> values.put(key, value)
                         is Long -> values.put(key, value)
                         is Double -> values.put(key, value)
+                        is Float -> values.put(key, value)
                         is String -> values.put(key, value)
-                        else -> values.put(key, value.toString())
+                        else -> throw IllegalArgumentException("$table tablosunda geçersiz veri türü var.")
                     }
                 }
             }
@@ -904,5 +1104,82 @@ internal class LocalFitnessStore(context: Context) :
         const val DEFAULT_DAILY_GOAL = 8_000
         const val MIN_DAILY_GOAL = 1_000
         const val MAX_DAILY_GOAL = 60_000
+
+        private const val MAX_BACKUP_JSON_CHARS = 16 * 1024 * 1024
+        private const val MAX_BACKUP_TOTAL_ROWS = 200_000
+        private val BACKUP_TABLE_NAMES = listOf(
+            "daily_steps", "workouts", "track_points",
+            "workout_samples", "favorite_routes", "favorite_route_points"
+        )
+        private val BACKUP_ROW_LIMITS = mapOf(
+            "daily_steps" to 50_000,
+            "workouts" to 25_000,
+            "track_points" to 150_000,
+            "workout_samples" to 100_000,
+            "favorite_routes" to 25_000,
+            "favorite_route_points" to 150_000
+        )
+        private val BACKUP_TABLE_COLUMNS = mapOf(
+            "daily_steps" to setOf("day_key", "steps", "updated_at"),
+            "workouts" to setOf(
+                "id", "started_at", "ended_at", "duration_seconds", "active_since",
+                "distance_meters", "steps", "calories", "status", "is_paused", "note"
+            ),
+            "track_points" to setOf(
+                "id", "workout_id", "timestamp", "latitude", "longitude", "accuracy_meters",
+                "altitude_meters", "speed_meters_per_second", "distance_from_previous_meters"
+            ),
+            "workout_samples" to setOf("id", "workout_id", "timestamp", "heart_rate_bpm"),
+            "favorite_routes" to setOf(
+                "id", "name", "created_at", "distance_meters", "source_workout_id"
+            ),
+            "favorite_route_points" to setOf(
+                "id", "route_id", "ordinal", "timestamp", "latitude", "longitude",
+                "accuracy_meters", "altitude_meters", "speed_meters_per_second",
+                "distance_from_previous_meters"
+            )
+        )
+        private val BACKUP_INTEGER_COLUMNS = mapOf(
+            "daily_steps" to setOf("steps", "updated_at"),
+            "workouts" to setOf("id", "started_at", "ended_at", "duration_seconds", "active_since", "steps", "calories", "is_paused"),
+            "track_points" to setOf("id", "workout_id", "timestamp"),
+            "workout_samples" to setOf("id", "workout_id", "timestamp", "heart_rate_bpm"),
+            "favorite_routes" to setOf("id", "created_at", "source_workout_id"),
+            "favorite_route_points" to setOf("id", "route_id", "ordinal", "timestamp")
+        )
+        private val BACKUP_REAL_COLUMNS = mapOf(
+            "workouts" to setOf("distance_meters"),
+            "track_points" to setOf("latitude", "longitude", "accuracy_meters", "altitude_meters", "speed_meters_per_second", "distance_from_previous_meters"),
+            "favorite_routes" to setOf("distance_meters"),
+            "favorite_route_points" to setOf("latitude", "longitude", "accuracy_meters", "altitude_meters", "speed_meters_per_second", "distance_from_previous_meters")
+        )
+        private val BACKUP_TEXT_COLUMNS = mapOf(
+            "daily_steps" to setOf("day_key"),
+            "workouts" to setOf("status", "note"),
+            "favorite_routes" to setOf("name")
+        )
+        private val BACKUP_NULLABLE_COLUMNS = mapOf(
+            "workouts" to setOf("ended_at", "active_since", "note"),
+            "track_points" to setOf("altitude_meters", "speed_meters_per_second"),
+            "favorite_routes" to setOf("source_workout_id"),
+            "favorite_route_points" to setOf("altitude_meters", "speed_meters_per_second")
+        )
+        private val BACKUP_REQUIRED_COLUMNS = mapOf(
+            "daily_steps" to setOf("day_key", "steps", "updated_at"),
+            "workouts" to setOf(
+                "id", "started_at", "duration_seconds", "distance_meters",
+                "steps", "calories", "status", "is_paused"
+            ),
+            "track_points" to setOf(
+                "id", "workout_id", "timestamp", "latitude", "longitude",
+                "accuracy_meters", "distance_from_previous_meters"
+            ),
+            "workout_samples" to setOf("id", "workout_id", "timestamp", "heart_rate_bpm"),
+            "favorite_routes" to setOf("id", "name", "created_at", "distance_meters"),
+            "favorite_route_points" to setOf(
+                "id", "route_id", "ordinal", "timestamp", "latitude", "longitude",
+                "accuracy_meters", "distance_from_previous_meters"
+            )
+        )
     }
 }

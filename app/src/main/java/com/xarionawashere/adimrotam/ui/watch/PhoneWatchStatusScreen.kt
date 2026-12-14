@@ -66,11 +66,36 @@ internal fun PhoneWatchStatusScreen() {
         scope.launch {
             refreshing = true
             refreshError = null
-            runCatching { PhoneWatchStatusRepository.refresh(context, probePing) }
-                .onSuccess { snapshot = it }
-                .onFailure { refreshError = it.message ?: "Saat durumu okunamadı." }
-            loading = false
-            refreshing = false
+            try {
+                val firstAttempt = runCatching {
+                    PhoneWatchStatusRepository.refresh(context, probePing)
+                }
+                firstAttempt.onSuccess { snapshot = it }
+                    .onFailure { refreshError = it.message ?: "Saat durumu okunamadı." }
+
+                // PING only requests work from the watch. Give its new DataItem a brief window
+                // to arrive, then re-read it so a manual refresh can clear a stale warning promptly.
+                val firstSnapshot = firstAttempt.getOrNull()
+                if (probePing && firstSnapshot != null && firstSnapshot.connected && firstSnapshot.statusStale) {
+                    for (attempt in 0 until 3) {
+                        delay(650L)
+                        val followUp = runCatching {
+                            PhoneWatchStatusRepository.refresh(context, probePing = false)
+                        }
+                        val updated = followUp.getOrNull()
+                        if (updated != null) {
+                            snapshot = updated
+                            if (!updated.statusStale) break
+                        } else {
+                            refreshError = followUp.exceptionOrNull()?.message ?: "Saat durumu yeniden okunamadı."
+                            break
+                        }
+                    }
+                }
+            } finally {
+                loading = false
+                refreshing = false
+            }
         }
     }
 
@@ -78,7 +103,9 @@ internal fun PhoneWatchStatusScreen() {
         refresh(probePing = true)
         while (true) {
             delay(15_000L)
-            if (!refreshing) refresh(probePing = false)
+            // If a paired watch reconnects while this screen stays open, request a new
+            // snapshot instead of waiting for the next step or goal change to publish one.
+            if (!refreshing) refresh(probePing = snapshot?.statusStale != false)
         }
     }
 
@@ -95,7 +122,7 @@ internal fun PhoneWatchStatusScreen() {
                 Text("Saat durumu", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(3.dp))
-                Text("Bağlantı, pil ve yerel senkronizasyon", fontSize = 12.sp,
+                Text("Bağlantı, pil ve adım verisi aktarımı", fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Button(
@@ -131,12 +158,13 @@ internal fun PhoneWatchStatusScreen() {
             val s = snapshot ?: PhoneWatchStatusRepository.Snapshot()
             val tone = when {
                 !s.connected -> StatusBad
-                s.weakConnection -> StatusWarning
+                s.statusStale || s.weakConnection -> StatusWarning
                 else -> StatusGood
             }
             val stateLabel = when {
                 !s.connected -> "Bağlı değil"
-                s.weakConnection -> "Bağlı · veri gecikiyor"
+                s.statusStale -> "Bağlı · son durum eski"
+                s.weakConnection -> "Bağlı · yanıt yavaş"
                 else -> "Bağlı"
             }
 
@@ -170,7 +198,7 @@ internal fun PhoneWatchStatusScreen() {
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("SON BAŞARILI AKTARIM", fontSize = 9.sp, letterSpacing = 0.5.sp,
+                        Text("SON ADIM/HEDEF AKTARIMI", fontSize = 9.sp, letterSpacing = 0.5.sp,
                             fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(3.dp))
                         Text(formatDateTime(s.lastSyncMillis), fontWeight = FontWeight.SemiBold,
@@ -198,6 +226,32 @@ internal fun PhoneWatchStatusScreen() {
                     lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (s.connected && s.statusStale) {
+                StatusCard {
+                    Text(
+                        if (s.lastActiveMillis == null) "Saatten henüz durum raporu alınmadı"
+                        else "Saatin son durum raporu eski",
+                        color = StatusWarning,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "Son rapor: ${s.lastActiveMillis?.let(::formatDateTime) ?: "Henüz yok"}. Pil, adım kaynağı ve Health Services bilgileri güncel olmayabilir.",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "Yenile düğmesi saatten yeni bir durum raporu ister; saat çevrimdışıysa son rapor eski kalır.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
             }
 
             SectionHeading("Saat donanımı")
@@ -247,6 +301,23 @@ internal fun PhoneWatchStatusScreen() {
                     accent = StatusGood,
                     modifier = Modifier.weight(1f)
                 )
+            }
+            if ((s.rawWatchSteps ?: 0) > 0 && s.phoneMergedSteps == 0) {
+                StatusCard {
+                    Text(
+                        "Saatte adım var; telefona yansımamış",
+                        color = StatusWarning,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "Son saat raporu ${formatCount(s.rawWatchSteps ?: 0)} ham adım gösteriyor, ancak telefonun günlük toplamı 0. Yenile düğmesi saatte saklanan adım örneklerini yeniden göndermeyi dener.",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
             }
             StatusCard {
                 InfoRow("Telefonda günlük toplam", formatCount(s.phoneMergedSteps) + " adım")

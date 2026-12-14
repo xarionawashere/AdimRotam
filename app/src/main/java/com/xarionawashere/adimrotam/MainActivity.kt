@@ -95,8 +95,9 @@ class MainActivity : ComponentActivity() {
                         check(!store.isTrackingEnabled()) {
                             "Geri yüklemeden önce adım takibini kapat."
                         }
-                        val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                            ?: error("Yedek dosyası okunamadı.")
+                        val json = contentResolver.openInputStream(uri)?.use { input ->
+                            LocalBackupFileReader.readUtf8(input)
+                        } ?: error("Yedek dosyası okunamadı.")
                         store.restoreBackupJson(json)
                         StepWidgetProvider.refreshAll(applicationContext)
                     },
