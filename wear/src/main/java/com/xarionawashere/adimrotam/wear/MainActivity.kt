@@ -124,6 +124,8 @@ class MainActivity : ComponentActivity() {
     private val stepsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             refreshFromStore()
+            refreshBattery()
+            refreshRemoteSyncTime()
         }
     }
 
