@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
 import java.time.Instant
 import java.time.LocalDate
@@ -47,6 +48,7 @@ internal class WearLocalStore(context: Context) :
         putSetting(db, KEY_HEALTH_STATUS, STATUS_NEEDS_PERMISSION, System.currentTimeMillis(), DeviceSource.WATCH)
         db.execSQL("CREATE INDEX index_step_samples_range ON step_samples(start_time, end_time)")
         db.execSQL("CREATE INDEX index_step_samples_source_time ON step_samples(source, start_time)")
+        createWorkoutOutboxTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -57,9 +59,74 @@ internal class WearLocalStore(context: Context) :
                     "AND CAST(value AS INTEGER) = $DEFAULT_DAILY_GOAL"
             )
         }
+        if (oldVersion < 3) createWorkoutOutboxTable(db)
         if (newVersion > DATABASE_VERSION) {
             throw IllegalStateException("Missing Wear local-store migration from $oldVersion to $newVersion")
         }
+    }
+
+    private fun createWorkoutOutboxTable(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS watch_workout_outbox (
+                id TEXT PRIMARY KEY NOT NULL,
+                source TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                ended_at INTEGER,
+                duration_seconds INTEGER NOT NULL CHECK(duration_seconds >= 0),
+                distance_meters REAL NOT NULL CHECK(distance_meters >= 0),
+                steps INTEGER NOT NULL CHECK(steps >= 0),
+                calories INTEGER NOT NULL CHECK(calories >= 0),
+                status TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+        """.trimIndent())
+    }
+
+    /** Retain completed watch summaries locally so a later reconnect can replay them. */
+    fun addWorkoutRecord(record: SharedWorkoutRecord): Boolean {
+        if (!record.isValid() || record.source != DeviceSource.WATCH ||
+            record.status != "COMPLETED" || record.endedAtMillis == null
+        ) return false
+        val values = ContentValues().apply {
+            put("id", record.id)
+            put("source", record.source.wireValue)
+            put("started_at", record.startedAtMillis)
+            put("ended_at", record.endedAtMillis)
+            put("duration_seconds", record.durationSeconds)
+            put("distance_meters", record.distanceMeters)
+            put("steps", record.steps)
+            put("calories", record.calories)
+            put("status", record.status)
+            put("updated_at", record.updatedAtMillis)
+        }
+        return writableDatabase.insertWithOnConflict(
+            "watch_workout_outbox", null, values, SQLiteDatabase.CONFLICT_IGNORE
+        ) != -1L
+    }
+
+    fun getWorkoutRecords(): List<SharedWorkoutRecord> {
+        val result = mutableListOf<SharedWorkoutRecord>()
+        readableDatabase.query(
+            "watch_workout_outbox", null, null, null, null, null, "started_at ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += SharedWorkoutRecord(
+                    id = cursor.getString(cursor.getColumnIndexOrThrow("id")),
+                    source = DeviceSource.fromWireValue(cursor.getString(cursor.getColumnIndexOrThrow("source")))
+                        ?: continue,
+                    startedAtMillis = cursor.getLong(cursor.getColumnIndexOrThrow("started_at")),
+                    endedAtMillis = if (cursor.isNull(cursor.getColumnIndexOrThrow("ended_at"))) null
+                        else cursor.getLong(cursor.getColumnIndexOrThrow("ended_at")),
+                    durationSeconds = cursor.getLong(cursor.getColumnIndexOrThrow("duration_seconds")),
+                    distanceMeters = cursor.getDouble(cursor.getColumnIndexOrThrow("distance_meters")),
+                    steps = cursor.getInt(cursor.getColumnIndexOrThrow("steps")),
+                    calories = cursor.getInt(cursor.getColumnIndexOrThrow("calories")),
+                    status = cursor.getString(cursor.getColumnIndexOrThrow("status")),
+                    updatedAtMillis = cursor.getLong(cursor.getColumnIndexOrThrow("updated_at"))
+                )
+            }
+        }
+        return result
     }
 
     /** Inserts once and applies only the incremental difference of the merged phone/watch intervals. */
@@ -245,7 +312,7 @@ internal class WearLocalStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "adimrotam_wear.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
         private const val KEY_DAILY_GOAL = "daily_goal"
         private const val KEY_HEALTH_STATUS = "health_status"
         private const val MAX_STEP_SAMPLE_DURATION_MILLIS = 24L * 60L * 60L * 1000L
