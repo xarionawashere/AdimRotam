@@ -8,7 +8,6 @@ import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
-import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
