@@ -184,7 +184,7 @@ internal class WearLocalStore(context: Context) :
     fun markSyncItemAttempted(id: String, atMillis: Long = System.currentTimeMillis()) {
         writableDatabase.execSQL(
             "UPDATE sync_outbox SET attempt_count = attempt_count + 1, last_attempt_at = ? WHERE id = ?",
-            arrayOf(atMillis, id)
+            arrayOf<Any>(atMillis, id)
         )
     }
 
