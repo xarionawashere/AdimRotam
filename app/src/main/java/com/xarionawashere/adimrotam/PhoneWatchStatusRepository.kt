@@ -58,10 +58,8 @@ internal object PhoneWatchStatusRepository {
         val statusAgeMillis: Long? get() = lastActiveMillis?.let { refreshedAtMillis - it }
 
         /** A missing, future-dated, or older-than-five-minute snapshot must be shown as stale. */
-        val statusStale: Boolean get() {
-            val age = statusAgeMillis ?: return true
-            return age < -120_000L || age > 5 * 60_000L
-        }
+        val statusStale: Boolean
+            get() = WatchStatusFreshness.isStale(lastActiveMillis, refreshedAtMillis)
     }
 
     suspend fun refresh(context: Context, probePing: Boolean = false): Snapshot =
