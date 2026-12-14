@@ -56,5 +56,6 @@ object StepSampleMerger {
         sample.deviceSource == DeviceSource.PHONE -> 2
         // The watch is the primary source. Unknown on-body state must not demote watch data.
         sample.deviceSource == DeviceSource.WATCH -> 3
+        else -> 1
     }
 }
