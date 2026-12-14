@@ -44,12 +44,12 @@ Durumlar uygulama kaynak koduna göre verilmiştir. **Uygulandı**, temel kod yo
 | Telefon | GPS rota kaydı | **Kısmen uygulandı** | Yürüyüş sırasında izin ve konum sağlayıcısı uygunsa GPS noktaları kaydedilir. GPS olmadan oturumun süresi ve adımları yine takip edilebilir; rota/mesafe eksik kalabilir. |
 | Telefon | Rota ekranı | **Kısmen uygulandı** | Rota çizgisi, başlangıç/bitiş işaretleri, yakınlaştırma ve sürükleme bulunur. Bu ekran adım adım navigasyon servisi değildir. |
 | Telefon | Çevrimdışı harita paketi | **Kısmen uygulandı** | Kullanıcının seçtiği raster `.mbtiles` dosyası içe alınır ve cihazda saklanır. Vektör/PBF MBTiles desteği veya harita indirme servisi yoktur. |
-| Telefon | GPX içe/dışa aktarma | **Kısmen uygulandı** | GPX 1.1 içindeki track, route ve waypoint noktaları okunabilir/yazılabilir. Farklı üreticilerden bozuk, büyük veya sıra dışı dosyalarla kapsamlı uyumluluk testi gerekir. |
+| Telefon | GPX içe/dışa aktarma | **Uygulandı** | Track, route veya (yalnızca bunlarda en az iki geçerli nokta yoksa) waypoint dizisi içe aktarılır; dışa aktarma GPX 1.1 üretir. Giriş 20 MiB ve toplam 100.000 nokta ile sınırlıdır; geçersiz/bozuk dosya kullanıcıya hata olarak döner. Farklı üreticilerle gerçek cihaz doğrulaması ayrıca sürer. |
 | Telefon | Favori rotalar | **Uygulandı** | Kaydedilen veya içe aktarılan rotalar yerelde saklanabilir, açılabilir ve silinebilir. |
 | Telefon | Track Back | **Kısmen uygulandı** | Kayıtlı rota ters sırayla gösterilir. Canlı geri yönlendirme, dönüş talimatları ve rota dışına çıkma uyarısı yoktur. |
 | Telefon | Tempo ve irtifa | **Kısmen uygulandı** | Kabul edilen GPS noktalarından hesaplanır. Veri azsa grafikler eksik olabilir; irtifa cihazın sağladığı örneklere bağlıdır. Split/lap tablosu yoktur. |
 | Telefon | Nabız ve bölgeler | **Kısmen uygulandı** | BPM değeri kullanıcı tarafından elle girilir; nabız bölgeleri yaşa dayalı tahmini maksimum nabız üzerinden hesaplanır. Otomatik nabız sensörü entegrasyonu yoktur. |
-| Telefon | JSON yedeği | **Kısmen uygulandı** | Adım, yürüyüş, rota noktası, favori rota ve tercih verileri dışa aktarılıp geri yüklenebilir. Geri yükleme mevcut yerel fitness kayıtlarının yerini alır; MBTiles paketleri yedeğe dahil değildir. |
+| Telefon | JSON yedeği | **Uygulandı** | Yedek biçimi, tablolar, alan adları, veri türleri, kayıt sayısı ve boyut restore öncesi doğrulanır. Veritabanı değişimi tek transaction içinde yapılır; bozuk yedek başarısız olursa mevcut veriler korunur. Yedek en fazla 16 Mi karakter/200.000 kayıt kabul eder; MBTiles ve senkron adım örnekleri dahil değildir. Restore edilen telefon hedefi saat ile yeniden eşitlenir. |
 | Telefon | Paylaşım kartı | **Uygulandı** | Tamamlanan yürüyüş için PNG özet üretilir ve Android paylaşım menüsü açılır. |
 | Telefon | Ana ekran widget'ı | **Kısmen uygulandı** | Adım sayısı ve hedef ilerlemesi gösterilir. Farklı launcher boyutları ve üretici davranışları gerçek cihazlarda sınanmalıdır. |
 | Telefon | Otomatik yürüyüş algılama | **Kısmen uygulandı** | Adım takip hizmeti çalışırken 2 dakika içinde en az 45 adım görülmesi oturum başlatabilir. Eşik tabanlıdır ve yanlış pozitif üretebilir. |
@@ -137,7 +137,7 @@ GitHub Actions iş akışı, pull request ve ilgili dal güncellemelerinde birim
 
 Actions çalıştırmasının **Artifacts** bölümünde bu dosyalar ayrı paketler olarak sunulur ve iş akışı yapılandırmasına göre 14 gün saklanır. Bunlar test amaçlı debug APK'lardır; yayınlanmaya hazır, release-imzalı paket değildir. Saat APK'sı uyumlu Wear OS cihazına kurulmalıdır.
 
-Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkları ve gün değişimi, GPS sıçrama filtresi, rota/tempo/irtifa analizi, nabız bölgesi doğrulaması ve telefon-saat adım örneği birleştirme mantığını kapsar. CI gerçek donanım davranışını doğrulayamaz.
+Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkları ve gün değişimi, GPS sıçrama filtresi, rota/tempo/irtifa analizi, nabız bölgesi doğrulaması, telefon-saat adım örneği birleştirme mantığı ve yerel yedek dosyası boyut sınırını kapsar. GPX XML ayrıştırması Android platform parser'ına bağlıdır; farklı sağlayıcılardan dosyalar gerçek cihaz kontrol listesinde ayrıca sınanmalıdır. CI gerçek donanım davranışını doğrulayamaz.
 
 ## Bilinen sınırlar ve sonraki işler
 
@@ -152,7 +152,8 @@ Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkl
 - [ ] Telefon adım sayımı başlatıldığında/kapatıldığında ve ekran kilitlendiğinde davranışı doğrula.
 - [ ] Konum iznini reddederek veya GPS'i kapatarak yürüyüşün çökmeden devam ettiğini kontrol et.
 - [ ] Yürüyüşü başlat, duraklat, devam ettir ve bitir; süre, adım, GPS noktası ve geçmiş kaydını karşılaştır.
-- [ ] Minimum, bozuk ve büyük GPX dosyalarını; geçerli ve bozuk JSON yedeklerini test et.
+- [ ] GPX sınırlarını gerçek cihazda doğrula: bozuk dosya reddedilsin, 20 MiB ve 100.000 nokta üstü dosya açık hata versin; track/route/waypoint önceliği beklenen rotayı oluştursun.
+- [ ] JSON yedeği için geçerli, bozuk, eksik tablo/alan, tekrar eden ID, aşırı kayıt ve 50 MiB üstü dosyayı dene; başarısız restore sonrasında eski kayıtların korunduğunu kontrol et.
 - [ ] Widget'ı farklı boyutlarda ekle, hedefi değiştir ve güncellenmesini kontrol et.
 - [ ] Wear OS'ta etkinlik tanıma izni, Health Services desteği, yeniden başlatma ve ambient ekran durumlarını dene.
 - [ ] Saat ve telefonu eşleştir; çevrimdışı/yeniden bağlantı senaryosunda adım ve hedeflerin eşitlenmesini kontrol et.
