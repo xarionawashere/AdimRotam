@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private var phoneNodeName by mutableStateOf<String?>(null)
     private var batteryPercent by mutableIntStateOf(-1)
     private var lastRemoteSyncMillis by mutableLongStateOf(0L)
+    private var phoneWasConnected: Boolean? = null
 
     private val ambientObserver by lazy {
         AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
@@ -254,9 +255,16 @@ class MainActivity : ComponentActivity() {
         runCatching {
             Wearable.getNodeClient(applicationContext).connectedNodes
                 .addOnSuccessListener { nodes: List<Node> ->
-                    phoneConnected = nodes.isNotEmpty()
+                    val connected = nodes.isNotEmpty()
+                    val wasConnected = phoneWasConnected
+                    phoneConnected = connected
                     phoneNodeName = nodes.firstOrNull()?.displayName
-                    if (phoneConnected && ::store.isInitialized) {
+                    phoneWasConnected = connected
+                    if (connected && wasConnected != true && ::store.isInitialized) {
+                        // Like Garajim, recover retained local state when a phone connection appears.
+                        WearDataLayerSync.publishLocalState(applicationContext, force = true)
+                    }
+                    if (connected && ::store.isInitialized) {
                         WearDeviceStatusReporter.publish(applicationContext, store)
                     }
                 }
