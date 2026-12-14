@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Her adımda kendi rotan.</strong></p>
 
-AdımRotam; günlük adımları ve yürüyüş oturumlarını takip etmek, GPS ile kaydedilen rotaları incelemek ve temel hareket istatistiklerini görüntülemek için geliştirilen, yerel öncelikli bir Android uygulamasıdır. Eşleştirilmiş Wear OS saatlerden adım örneklerini ve günlük hedefi de alabilir.
+AdımRotam; günlük adımları ve yürüyüş oturumlarını takip etmek, GPS ile kaydedilen rotaları incelemek ve temel hareket istatistiklerini görüntülemek için geliştirilen, yerel öncelikli bir Android uygulamasıdır. Eşleştirilmiş telefon ve Wear OS saati günlük hedefi, otomatik yürüyüş algılama, sesli koçluk ve profil yaşı gibi ortak tercihleri iki yönde eşitler; aktif yürüyüşün adım, süre, mesafe ve temel kontrol durumunu da cihazlar arasında paylaşır.
 
 > **Proje durumu:** Kaynak kodundaki mevcut özellikler ve sınırlar aşağıda açıkça ayrılmıştır. Derlenebilir olması, tüm cihazlarda üretim kalitesinde doğrulandığı veya sağlık ölçümü için kullanılabileceği anlamına gelmez.
 
@@ -27,7 +27,7 @@ AdımRotam; günlük adımları ve yürüyüş oturumlarını takip etmek, GPS i
 - Rota çizimi, Track Back görünümü, GPX içe/dışa aktarma, favori rotalar ve raster MBTiles paketlerini cihazdan içe aktarma.
 - Tempo ve irtifa grafikleri, kullanıcı tarafından girilen nabız örnekleri ve tahmini antrenman bölgeleri.
 - Yerel JSON yedeği/geri yükleme, yürüyüş paylaşım kartı ve ana ekran adım widget'ı.
-- Wear OS tarafında Health Services ile pasif adım örnekleri, yerel adım kaydı, günlük hedef eşitlemesi ve beş sayfalı koyu arayüz.
+- Wear OS tarafında Health Services ile pasif adım örnekleri, yerel adım kaydı, ortak tercihlerin çift yönlü eşitlemesi, canlı yürüyüş özeti ve beş sayfalı koyu arayüz.
 - Telefonda saat durumu ekranı: son durum raporu, pil/şarj bilgisi, model/sürüm, senkronizasyon ve uygulama düzeyinde PING/PONG yanıt süresi.
 
 ## Özellik durumları
@@ -54,7 +54,7 @@ Durumlar uygulama kaynak koduna göre verilmiştir. **Uygulandı**, temel kod yo
 | Telefon | Ana ekran widget'ı | **Kısmen uygulandı** | Adım sayısı, hedef ve ilerleme gösterilir; hedef değişince widget hemen yenilenir. Yerel veri okunamazsa çökme yerine açıklayıcı durum gösterilir. Farklı launcher boyutları ve üretici davranışları gerçek cihazlarda sınanmalıdır. |
 | Telefon | Otomatik yürüyüş algılama | **Kısmen uygulandı** | Adım takip hizmeti çalışırken 2 dakika içinde en az 45 adım görülmesi oturum başlatabilir. Eşik tabanlıdır ve yanlış pozitif üretebilir. |
 | Telefon | Çevrimdışı sesli koçluk | **Kısmen uygulandı** | Kilometre başına konuşma için cihazda ağ gerektirmeyen Türkçe TTS sesi bulunmalıdır. Böyle bir ses yoksa çevrimiçi sese geçilmez. |
-| Telefon + saat | Adım, hedef ve saat yürüyüşü eşitlemesi | **Kısmen uygulandı** | Wearable Data Layer üzerinden adım aralıkları ve günlük hedef iki yönde aktarılır. Bilinmeyen bilek durumu saati öncelikten düşürmez; telefon örnekleri boş zaman aralıklarını tamamlar. Aktif saat yürüyüşü adım aralıkları ve canlı özetleri telefona gönderir; tamamlanan özet UUID tabanlı yerel outbox'tan yeniden denenir ve aynı yürüyüş kaydı güncellenir. Hedef son yazılan zaman damgasına göre uzlaştırılır. Gerçek cihazla uçtan uca doğrulama gerekir. Geçici imza kullanılıyorsa iki cihaz APK'sı aynı Actions çalıştırmasından kurulmalıdır. |
+| Telefon + saat | Adım, ortak tercihler ve canlı yürüyüş eşitlemesi | **Kısmen uygulandı** | Adım aralıkları, günlük hedef, otomatik yürüyüş algılama, sesli koçluk ve profil yaşı iki yönde senkronize edilir. Ayarlar tek bir sürümlü `SharedSettings` kaydıyla uzlaştırılır. Aktif yürüyüş aynı oturum kimliğiyle paylaşılır; telefon sahipliğindeki yürüyüşün GPS mesafesi saate, saat sahipliğindeki Health Services ölçümleri telefona gönderilir. PAUSE/RESUME/FINISH komutları açık durum eylemleri olarak taşınır ve bağlantı hatasında sınırlı yeniden denenir. CI bu kod yollarını derler/test eder; gerçek cihazla uçtan uca doğrulama ayrıca gerekir. Geçici imza kullanılıyorsa iki APK aynı Actions çalıştırmasından kurulmalıdır. |
 | Telefon | Saat durumu ekranı | **Kısmen uygulandı** | Son durum raporunun yaşı 5 dakikayı aşarsa eski olarak gösterilir. Yenileme PING/PONG kontrolünü ve saatte saklanan örneklerin tekrar gönderilmesini ister. “Son aktarım”, adım örneği/alıştırma özeti gerçekten eklendiğinde veya hedef değişikliği uygulandığında güncellenir; salt PING ya da yinelenen kayıt aktarım zamanı gibi gösterilmez. Pil, hedef alanları ve kopma/yeniden bağlanma davranışı gerçek cihaz testi gerektirir. |
 | Wear OS | Pasif adım toplama | **Kısmen uygulandı** | Health Services kullanılır; saat desteği, etkinlik tanıma izni ve sistem servisinin çalışması gerekir. Destek/izin hataları durum olarak kaydedilir. |
 | Wear OS | Beş sayfalı arayüz | **Uygulandı** | Adımlar, Aktif Yürüyüş, Bugün, Saat Durumu ve Günlük Hedef sayfaları; koyu tema, hedef halkası ve AdımRotam vektör logosu. Farklı ekranlarda kullanılabilirlik testi gerekir. |
@@ -90,10 +90,11 @@ Proje üç Gradle modülüne ayrılmıştır:
 
 1. Telefon ve saat adım örneklerini kendi yerel kayıtlarında tutar.
 2. Örnek aralıkları ve günlük hedef, Wearable Data Layer aracılığıyla paylaşılır. Aynı örneğin tekrarlı teslimini önlemek için sabit örnek kimlikleri kullanılır. Saatten çıkan örnek/hedef/tamamlanan yürüyüş kaydı önce saat SQLite veritabanındaki `sync_outbox` tablosuna yazılır; telefon kaydı yerel veritabanına ekledikten veya aynı kimliğin zaten mevcut olduğunu doğruladıktan sonra `/adimrotam/ack` mesajıyla alındı bildirir. Bu ACK gelmeden kuyruk öğesi silinmez.
-3. Çakışan aralıklar ortak `StepSampleMerger` kuralıyla birleştirilir. Bilekte olduğu doğrulanmış saat örneği öncelik kazanır; on-body bilgisi bilinmiyorsa çakışmada telefon örneği tercih edilir. Kısmi aralık hesaplaması zamana eşit dağıtım varsayımıdır ve tahmin içerir.
-4. Saat kuyruğu gönderimi tek bir seri gönderici üzerinden yürütür; her DataItem için işlem sonucu beklenir, aktarım revizyonu değişir ve ACK gelmeyen kayıtlar 5 sn–5 dk aralığında tekrar denenir. WorkManager denemeyi süreç yeniden başlatmalarına ve yeniden başlatılan saate taşır; bağlantı geri geldiğinde retained kayıtlar yeniden oynatılır. Telefon tarafındaki hedef değişiklikleri mevcut Data Layer yoluyla saate aktarılır; son yazan zaman damgası ve kaynak çakışmaları ortak `SharedSettings` kuralıyla çözülür.
+3. Çakışan aralıklar ortak `StepSampleMerger` kuralıyla birleştirilir. Bilekte olmadığı açıkça bilinen saat örneği en düşük önceliğe sahiptir; telefon örneği, bilekte olma durumu bilinmeyen saat örneğinden daha düşük önceliktedir. Kısmi aralık hesaplaması zamana eşit dağıtım varsayımıdır ve tahmin içerir.
+4. Günlük hedef, otomatik yürüyüş algılama, sesli koçluk ve profil yaşı tek bir sürümlü `SharedSettings` kaydıyla taşınır. Telefon ve saat yerel veritabanlarını korur; ayarlar son yazan zaman damgası ve kaynak önceliğine göre uzlaştırılır.
+5. Aktif yürüyüş aynı oturum kimliğiyle yayımlanır. Telefon sahipliğindeki oturumda GPS mesafesi Data Layer üzerinden saate aktarılır; saat sahipliğindeki oturumda Health Services ölçümleri telefona gönderilir. Duraklat/devam/bitir mesajları açık komutlardır; tekrar teslim edilen PAUSE/RESUME eylemleri oturum durumunu tersine çevirmez. Komutlar bağlantı hatasında sınırlı yeniden denenir.
 
-4. Telefonun saat durumu ekranı saat tarafından yayınlanan son anlık durum raporunu okur. PING/PONG, uygulama mesajının gidiş-dönüş yanıt süresini ölçer; Bluetooth sinyal gücü veya fiziksel aktarım türünü ölçmez. CI teslimatın gerçek cihazlarda gerçekleştiğini kanıtlayamaz; telefon-saat uçtan uca testi ayrıca gereklidir.
+6. Telefonun saat durumu ekranı saat tarafından yayınlanan son anlık durum raporunu okur. PING/PONG, uygulama mesajının gidiş-dönüş yanıt süresini ölçer; Bluetooth sinyal gücü veya fiziksel aktarım türünü ölçmez. CI teslimatın gerçek cihazlarda gerçekleştiğini kanıtlayamaz; telefon-saat uçtan uca testi ayrıca gereklidir.
 
 Health Services bu uygulama yolunda on-body bilgisini sağlamadığından, bilekte olma durumu çoğunlukla **bilinmiyor** kalır. Arayüz mevcut olmayan değerleri kesin bilgi gibi göstermemelidir.
 
@@ -101,7 +102,7 @@ Health Services bu uygulama yolunda on-body bilgisini sağlamadığından, bilek
 
 - Telefon ve Wear OS kaynak manifestlerinde `android.permission.INTERNET` izni bulunmaz; CI bu kuralı kontrol eder.
 - Uygulamada uygulamaya ait sunucu, hesap sistemi, reklam takibi veya bulut veri tabanı yoktur.
-- Fitness ve rota kayıtları her cihazda yerel tutulur. Telefon ve saat arasındaki örnek/hedef aktarımını Android/Google Play Services Wearable Data Layer yönetir; uygulama fiziksel aktarımın her durumda doğrudan Bluetooth olduğunu garanti etmez.
+- Fitness ve rota kayıtları her cihazda yerel tutulur. Adım örnekleri, ortak tercihler ve canlı yürüyüş özetleri Android/Google Play Services Wearable Data Layer ile eşitlenir; uygulama fiziksel aktarımın her durumda doğrudan Bluetooth olduğunu garanti etmez. İşletim sistemi izinleri, pil/şarj durumu ve Health Services erişilebilirliği cihaza özgüdür; ortak tercih olarak kopyalanmaz.
 - Android otomatik yedeklemesi kapalıdır. Yedek yalnızca kullanıcının başlattığı JSON dışa aktarma işlemiyle oluşturulur. Harita paketleri yedeğe dahil değildir.
 - Telefon tarafında aktivite tanıma, konum, foreground service ve bildirim izinleri ilgili özellikler kullanıldığında gerekir. Konum izni olmadan GPS rotası kaydedilemez.
 - Saat tarafında aktivite tanıma izni ve Health Services desteği gerekir. Bu sürümde nabız okumak için `BODY_SENSORS` izni istenmez.

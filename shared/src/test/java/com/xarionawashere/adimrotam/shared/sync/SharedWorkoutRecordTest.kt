@@ -43,4 +43,10 @@ class SharedWorkoutRecordTest {
         assertTrue(record(endedAt = null, status = "IN_PROGRESS").isValid())
         assertFalse(record(endedAt = null, status = "COMPLETED").isValid())
     }
+
+    @Test fun pausedStateIsOnlyValidForAnActiveWorkout() {
+        val active = record(endedAt = null, status = "IN_PROGRESS")
+        assertTrue(active.copy(paused = true).isValid())
+        assertFalse(record(status = "COMPLETED").copy(paused = true).isValid())
+    }
 }
