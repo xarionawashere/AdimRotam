@@ -84,6 +84,7 @@ internal object WearDataLayerSync {
                     dataMap.putInt(SyncDataKeys.STEP_COUNT, record.steps)
                     dataMap.putInt(SyncDataKeys.CALORIES, record.calories)
                     dataMap.putString(SyncDataKeys.STATUS, record.status)
+                    dataMap.putBoolean(SyncDataKeys.PAUSED, record.paused)
                     dataMap.putLong(SyncDataKeys.UPDATED_AT, record.updatedAtMillis)
                     dataMap.putString(SyncDataKeys.SYNC_ID, record.syncId())
                     dataMap.putString(SyncDataKeys.ORIGIN_NODE_ID, localNodeId.orEmpty())
@@ -163,6 +164,38 @@ internal object WearDataLayerSync {
         } catch (error: Exception) {
             Log.w(TAG, "Persistent outbox worker timed out; queued records are retained.", error)
             NORMAL_RETRY_MILLIS
+        }
+    }
+
+    /** Sends an explicit command to the phone-owned live session shown on the watch. */
+    fun sendWorkoutCommand(context: Context, sessionId: String, command: String) {
+        if (sessionId.isBlank() || command !in setOf("PAUSE", "RESUME", "FINISH")) return
+        val app = context.applicationContext
+        executor.execute {
+            runCatching {
+                val nodes = Tasks.await(
+                    Wearable.getNodeClient(app).connectedNodes,
+                    TASK_TIMEOUT_SECONDS,
+                    TimeUnit.SECONDS
+                )
+                check(nodes.isNotEmpty()) { "Telefon bağlı değil." }
+                val payload = JSONObject()
+                    .put(SyncDataKeys.SESSION_ID, sessionId)
+                    .put(SyncDataKeys.COMMAND, command)
+                    .put(SyncDataKeys.COMMAND_ID, java.util.UUID.randomUUID().toString())
+                    .toString().toByteArray(Charsets.UTF_8)
+                nodes.forEach { node ->
+                    Tasks.await(
+                        Wearable.getMessageClient(app).sendMessage(
+                            node.id, SyncPaths.WORKOUT_COMMAND, payload
+                        ),
+                        TASK_TIMEOUT_SECONDS,
+                        TimeUnit.SECONDS
+                    )
+                }
+            }.onFailure {
+                Log.w(TAG, "Could not send workout command $command for $sessionId.", it)
+            }
         }
     }
 

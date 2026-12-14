@@ -18,6 +18,7 @@ import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 import java.nio.charset.StandardCharsets
+import org.json.JSONObject
 
 /** Applies watch DataItems to phone-local SQLite and ACKs only after the local decision is durable. */
 internal class PhoneDataLayerListenerService : WearableListenerService() {
@@ -185,10 +186,34 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
     }
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
-        if (messageEvent.path == SyncPaths.PONG) {
-            PhoneWatchStatusRepository.recordPingReply(applicationContext, messageEvent.data)
+        when (messageEvent.path) {
+            SyncPaths.PONG -> PhoneWatchStatusRepository.recordPingReply(applicationContext, messageEvent.data)
+            SyncPaths.WORKOUT_COMMAND -> handleWatchWorkoutCommand(messageEvent.data)
         }
         super.onMessageReceived(messageEvent)
+    }
+
+    private fun handleWatchWorkoutCommand(payload: ByteArray) {
+        val command = runCatching { JSONObject(String(payload, StandardCharsets.UTF_8)) }.getOrNull() ?: return
+        val sessionId = command.optString(SyncDataKeys.SESSION_ID).takeIf { it.isNotBlank() } ?: return
+        val action = command.optString(SyncDataKeys.COMMAND)
+        val store = LocalFitnessStore(applicationContext)
+        val active = try { store.getActiveWorkout() } finally { store.close() }
+        if (active == null || !active.wearWorkoutId.isNullOrBlank() || sessionId != "phone:${active.id}") return
+        val serviceAction = when (action) {
+            "PAUSE" -> if (!active.isPaused) StepTrackingService.ACTION_PAUSE_WORKOUT else null
+            "RESUME" -> if (active.isPaused) StepTrackingService.ACTION_RESUME_WORKOUT else null
+            "FINISH" -> StepTrackingService.ACTION_FINISH_WORKOUT
+            else -> null
+        } ?: return
+        val intent = Intent(applicationContext, StepTrackingService::class.java).setAction(serviceAction)
+        runCatching { applicationContext.startForegroundService(intent) }
+            .onFailure {
+                Log.w(TAG, "Could not apply watch workout command $action.", it)
+                PhoneWatchStatusRepository.recordSyncError(
+                    applicationContext, "Saat yürüyüş komutu uygulanamadı: ${it.message}"
+                )
+            }
     }
 
     private fun notifyPhoneDataChanged() {

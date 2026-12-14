@@ -62,7 +62,7 @@ internal object PhoneDataLayerSync {
         ) return
         val app = context.applicationContext
         executor.execute {
-            val updatedAt = maxOf(System.currentTimeMillis(), lastLiveWorkoutRevision.incrementAndGet())
+            val updatedAt = nextLiveWorkoutRevision()
             val request = PutDataMapRequest.create(SyncPaths.WORKOUT_METRICS_PREFIX + sessionId).apply {
                 dataMap.putString(SyncDataKeys.SESSION_ID, sessionId)
                 dataMap.putString(SyncDataKeys.SOURCE, DeviceSource.PHONE.wireValue)
@@ -116,16 +116,20 @@ internal object PhoneDataLayerSync {
         }
     }
 
+    private fun nextLiveWorkoutRevision(minimum: Long = 0L): Long {
+        while (true) {
+            val previous = lastLiveWorkoutRevision.get()
+            val next = maxOf(System.currentTimeMillis(), previous + 1L, minimum)
+            if (lastLiveWorkoutRevision.compareAndSet(previous, next)) return next
+        }
+    }
+
     private fun publishLiveWorkoutRecordNow(
         context: Context,
         record: SharedWorkoutRecord,
         attempt: Int
     ) {
-        val revision = maxOf(
-            System.currentTimeMillis(),
-            lastLiveWorkoutRevision.incrementAndGet(),
-            record.updatedAtMillis
-        )
+        val revision = nextLiveWorkoutRevision(record.updatedAtMillis)
         val current = record.copy(updatedAtMillis = revision)
         val request = PutDataMapRequest.create(SyncPaths.WORKOUT_PREFIX + current.id).apply {
             dataMap.putString(SyncDataKeys.ID, current.id)

@@ -65,6 +65,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
+import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.sync.WorkoutSessionPolicy
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -257,6 +258,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestStartWalk() {
+        val remote = walkStore.read().remoteWorkout
+        if (!walkStore.read().active && remote != null &&
+            remote.source == DeviceSource.PHONE && remote.status == "IN_PROGRESS"
+        ) return
         if (checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
             startWalkAfterActivityPermission = true
             permissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
@@ -282,13 +287,31 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toggleWatchWorkoutPause() {
-        val action = if (walkStore.read().paused) WearWorkoutTrackingService.ACTION_RESUME
+        val state = walkStore.read()
+        val remote = state.remoteWorkout?.takeIf {
+            !state.active && it.source == DeviceSource.PHONE && it.status == "IN_PROGRESS"
+        }
+        if (remote != null) {
+            WearDataLayerSync.sendWorkoutCommand(
+                applicationContext, remote.id, if (remote.paused) "RESUME" else "PAUSE"
+            )
+            return
+        }
+        val action = if (state.paused) WearWorkoutTrackingService.ACTION_RESUME
             else WearWorkoutTrackingService.ACTION_PAUSE
         startWatchWorkoutService(action)
     }
 
     private fun finishWatchWorkout() {
-        startWatchWorkoutService(WearWorkoutTrackingService.ACTION_FINISH)
+        val state = walkStore.read()
+        val remote = state.remoteWorkout?.takeIf {
+            !state.active && it.source == DeviceSource.PHONE && it.status == "IN_PROGRESS"
+        }
+        if (remote != null) {
+            WearDataLayerSync.sendWorkoutCommand(applicationContext, remote.id, "FINISH")
+        } else {
+            startWatchWorkoutService(WearWorkoutTrackingService.ACTION_FINISH)
+        }
     }
 
     private fun startWatchWorkoutService(action: String) {
@@ -560,7 +583,12 @@ private fun WalkPage(
     onPause: () -> Unit,
     onFinish: () -> Unit
 ) {
-    val workoutSteps = WorkoutSessionPolicy.visibleSessionSteps(
+    val remote = walk.remoteWorkout?.takeIf {
+        !walk.active && it.source == DeviceSource.PHONE && it.status == "IN_PROGRESS"
+    }
+    val isActive = walk.active || remote != null
+    val isPaused = if (walk.active) walk.paused else remote?.paused == true
+    val workoutSteps = if (remote != null) remote.steps else WorkoutSessionPolicy.visibleSessionSteps(
         isActive = walk.active,
         isPaused = walk.paused,
         lastSteps = walk.lastSteps,
@@ -568,8 +596,13 @@ private fun WalkPage(
         segmentStartSteps = walk.segmentStartSteps,
         currentSteps = walk.currentExerciseSteps
     )
-    val seconds = if (walk.active) elapsedSeconds else walk.lastDurationSeconds
-    val distanceMeters = if (walk.currentDistanceMeters > 0.0) walk.currentDistanceMeters else workoutSteps * 0.75
+    val seconds = if (walk.active) elapsedSeconds else remote?.let {
+        it.durationSeconds + if (!it.paused) {
+            (System.currentTimeMillis() - it.updatedAtMillis).coerceAtLeast(0L) / 1_000L
+        } else 0L
+    } ?: walk.lastDurationSeconds
+    val distanceMeters = remote?.distanceMeters
+        ?: if (walk.currentDistanceMeters > 0.0) walk.currentDistanceMeters else workoutSteps * 0.75
     val distanceKm = distanceMeters / 1_000.0
     val pace = if (distanceKm >= 0.05) seconds / distanceKm / 60.0 else null
 
@@ -580,7 +613,7 @@ private fun WalkPage(
         Text("AKTİF YÜRÜYÜŞ", fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold, color = WearTeal)
         Spacer(Modifier.height(5.dp))
         Text(
-            if (walk.active && walk.paused) "Duraklatıldı" else if (walk.active) "Yürüyüş sürüyor" else "Harekete hazır mısın?",
+            if (isActive && isPaused) "Duraklatıldı" else if (isActive) "Yürüyüş sürüyor" else "Harekete hazır mısın?",
             fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White
         )
         Spacer(Modifier.height(5.dp))
@@ -599,7 +632,7 @@ private fun WalkPage(
             Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(10.dp))
-        if (!walk.active) {
+        if (!isActive) {
             if (!ambient) {
                 Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(44.dp)) {
                     Text("▶  Yürüyüşe başla", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -611,7 +644,7 @@ private fun WalkPage(
             }
         } else if (!ambient) {
             Button(onClick = onPause, modifier = Modifier.fillMaxWidth().height(41.dp)) {
-                Text(if (walk.paused) "▶  Devam et" else "Ⅱ  Duraklat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(if (isPaused) "▶  Devam et" else "Ⅱ  Duraklat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(5.dp))
             Button(onClick = onFinish, modifier = Modifier.fillMaxWidth().height(39.dp)) {
@@ -620,7 +653,8 @@ private fun WalkPage(
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            if (walk.currentDistanceMeters > 0.0) "Mesafe Health Services tarafından ölçülür."
+            if (remote != null) "Telefonun GPS mesafesi canlı eşitleniyor."
+            else if (walk.currentDistanceMeters > 0.0) "Mesafe Health Services tarafından ölçülür."
             else "GPS yoksa mesafe adım uzunluğundan tahmin edilir.",
             fontSize = 9.sp, color = WearMuted, textAlign = TextAlign.Center
         )

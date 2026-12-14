@@ -5,6 +5,7 @@ import com.xarionawashere.adimrotam.domain.model.*
 import com.xarionawashere.adimrotam.domain.calculation.*
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
+import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.WorkoutSessionPolicy
 import android.Manifest
 import android.app.Notification
@@ -51,6 +52,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     private var usingStepDetector = false
     private var lastStepSampleEndMillis = 0L
     private var activeWorkoutId = 0L
+    private var lastWorkoutRevisionMillis = 0L
     private var lastAcceptedLocation: Location? = null
     private var textToSpeech: TextToSpeech? = null
     @Volatile private var textToSpeechReady = false
@@ -129,6 +131,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             ACTION_RESUME_WORKOUT -> resumeWorkout()
             ACTION_FINISH_WORKOUT -> finishWorkout()
         }
+        publishCurrentWorkoutState()
         broadcastDataChanged()
         return START_STICKY
     }
@@ -199,6 +202,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
                 )
             )
             lastAcceptedLocation = Location(location)
+            publishCurrentWorkoutState()
             broadcastDataChanged()
             return
         }
@@ -223,6 +227,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         )
         lastAcceptedLocation = Location(location)
         maybeAnnounceDistance()
+        publishCurrentWorkoutState()
         broadcastDataChanged()
     }
 
@@ -285,6 +290,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             updateForegroundNotification(isWorkout = true)
             speak("Yürüyüş otomatik olarak algılandı.")
         }
+        publishCurrentWorkoutState()
         broadcastDataChanged()
     }
 
@@ -392,7 +398,9 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     }
 
     private fun finishWorkout() {
-        if (activeWorkoutId > 0L) store.finishWorkout(activeWorkoutId)
+        if (activeWorkoutId > 0L) {
+            store.finishWorkout(activeWorkoutId)?.let { publishWorkoutSnapshot(it) }
+        }
         activeWorkoutId = 0L
         lastAcceptedLocation = null
         stopLocationUpdates()
@@ -405,6 +413,46 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
+    }
+
+    private fun publishCurrentWorkoutState() {
+        val workout = (if (activeWorkoutId > 0L) store.getWorkout(activeWorkoutId) else null)
+            ?: store.getActiveWorkout()
+            ?: return
+        publishWorkoutSnapshot(workout)
+    }
+
+    private fun publishWorkoutSnapshot(workout: com.xarionawashere.adimrotam.domain.model.WorkoutSummary) {
+        val elapsed = if (workout.isInProgress) store.getWorkoutElapsedSeconds(workout.id)
+            else workout.durationSeconds
+        val watchSessionId = workout.wearWorkoutId
+        if (!watchSessionId.isNullOrBlank()) {
+            PhoneDataLayerSync.publishWorkoutMetrics(
+                applicationContext,
+                watchSessionId,
+                workout.steps.coerceAtLeast(0),
+                workout.distanceMeters.coerceAtLeast(0.0),
+                elapsed.coerceAtLeast(0L),
+                workout.isInProgress && workout.isPaused
+            )
+            return
+        }
+        val revision = maxOf(System.currentTimeMillis(), lastWorkoutRevisionMillis + 1L)
+        lastWorkoutRevisionMillis = revision
+        val record = SharedWorkoutRecord(
+            id = "phone:${workout.id}",
+            source = DeviceSource.PHONE,
+            startedAtMillis = workout.startedAtMillis,
+            endedAtMillis = workout.endedAtMillis,
+            durationSeconds = elapsed.coerceAtLeast(0L),
+            distanceMeters = workout.distanceMeters.coerceAtLeast(0.0),
+            steps = workout.steps.coerceAtLeast(0),
+            calories = workout.calories.coerceAtLeast(0),
+            status = workout.status,
+            updatedAtMillis = revision,
+            paused = workout.isInProgress && workout.isPaused
+        )
+        if (record.isValid()) PhoneDataLayerSync.publishLiveWorkoutRecord(applicationContext, record)
     }
 
     private fun disableStepTracking() {

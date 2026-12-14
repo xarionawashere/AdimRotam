@@ -164,9 +164,9 @@ class MainActivity : ComponentActivity() {
                     startTrackingService(StepTrackingService.ACTION_DISABLE_TRACKING)
                 },
                 onStartWalk = { startWalking() },
-                onPauseWalk = { sendServiceAction(StepTrackingService.ACTION_PAUSE_WORKOUT) },
-                onResumeWalk = { sendServiceAction(StepTrackingService.ACTION_RESUME_WORKOUT) },
-                onFinishWalk = { sendServiceAction(StepTrackingService.ACTION_FINISH_WORKOUT) },
+                onPauseWalk = { controlActiveWorkout("PAUSE", StepTrackingService.ACTION_PAUSE_WORKOUT) },
+                onResumeWalk = { controlActiveWorkout("RESUME", StepTrackingService.ACTION_RESUME_WORKOUT) },
+                onFinishWalk = { controlActiveWorkout("FINISH", StepTrackingService.ACTION_FINISH_WORKOUT) },
                 onImportGpx = { gpxImportLauncher.launch(arrayOf("application/gpx+xml", "application/xml", "text/xml", "*/*")) },
                 onExportGpx = { name, points ->
                     pendingGpxExportName = name
@@ -213,6 +213,16 @@ class MainActivity : ComponentActivity() {
         syncMonitorGeneration += 1
         syncMonitorHandler.removeCallbacks(watchConnectionPoller)
         super.onPause()
+    }
+
+    private fun controlActiveWorkout(command: String, localAction: String) {
+        val active = store.getActiveWorkout()
+        val watchSessionId = active?.wearWorkoutId
+        if (!watchSessionId.isNullOrBlank()) {
+            PhoneDataLayerSync.sendWorkoutCommand(applicationContext, watchSessionId, command)
+        } else {
+            sendServiceAction(localAction)
+        }
     }
 
     private fun performIoTask(
