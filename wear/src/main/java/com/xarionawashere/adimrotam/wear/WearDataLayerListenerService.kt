@@ -78,6 +78,7 @@ internal class WearDataLayerListenerService : WearableListenerService() {
         if (messageEvent.path == SyncPaths.PING) {
             // This proves recent phone contact, but is not itself a step-data sync.
             recordPhoneSync(DeviceSource.PHONE)
+            broadcastRefresh()
             // A phone refresh is also a request for a new snapshot, not just a latency probe.
             runCatching {
                 val store = WearLocalStore(applicationContext)
