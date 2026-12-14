@@ -856,17 +856,7 @@ internal class LocalFitnessStore(context: Context) :
                     require(key in allowedColumns) {
                         "$table tablosunda tanınmayan alan bulundu: $key"
                     }
-                    if (!row.isNull(key)) {
-                        val value = row.get(key)
-                        require(value is String || value is Number || value is Boolean) {
-                            "$table tablosundaki $key alanının veri türü geçersiz."
-                        }
-                        if (value is Number) {
-                            require(value.toDouble().isFinite()) {
-                                "$table tablosundaki $key alanında geçersiz sayı var."
-                            }
-                        }
-                    }
+                    validateBackupColumnValue(table, row, index, key)
                 }
                 require(requiredColumns.all { row.has(it) }) {
                     "$table tablosundaki ${index + 1}. kayıtta zorunlu alan eksik."
@@ -922,6 +912,34 @@ internal class LocalFitnessStore(context: Context) :
             appContext,
             SharedSettings(restoredGoal, now, DeviceSource.PHONE)
         )
+    }
+
+    private fun validateBackupColumnValue(table: String, row: JSONObject, rowIndex: Int, key: String) {
+        val location = "$table tablosundaki ${rowIndex + 1}. kayıt, $key alanı"
+        if (row.isNull(key)) {
+            require(key in BACKUP_NULLABLE_COLUMNS[table].orEmpty()) {
+                "$location boş bırakılamaz."
+            }
+            return
+        }
+
+        val value = row.get(key)
+        when {
+            key in BACKUP_INTEGER_COLUMNS[table].orEmpty() -> {
+                require(value is Number && value.toDouble().isFinite() &&
+                    value.toDouble() % 1.0 == 0.0
+                ) { "$location tam sayı olmalı." }
+            }
+            key in BACKUP_REAL_COLUMNS[table].orEmpty() -> {
+                require(value is Number && value.toDouble().isFinite()) {
+                    "$location geçerli bir sayı olmalı."
+                }
+            }
+            key in BACKUP_TEXT_COLUMNS[table].orEmpty() -> {
+                require(value is String) { "$location metin olmalı." }
+            }
+            else -> throw IllegalArgumentException("$location için veri türü tanımlı değil.")
+        }
     }
 
     private fun insertJsonRows(db: SQLiteDatabase, table: String, rows: JSONArray) {
@@ -1025,6 +1043,31 @@ internal class LocalFitnessStore(context: Context) :
                 "accuracy_meters", "altitude_meters", "speed_meters_per_second",
                 "distance_from_previous_meters"
             )
+        )
+        private val BACKUP_INTEGER_COLUMNS = mapOf(
+            "daily_steps" to setOf("steps", "updated_at"),
+            "workouts" to setOf("id", "started_at", "ended_at", "duration_seconds", "active_since", "steps", "calories", "is_paused"),
+            "track_points" to setOf("id", "workout_id", "timestamp"),
+            "workout_samples" to setOf("id", "workout_id", "timestamp", "heart_rate_bpm"),
+            "favorite_routes" to setOf("id", "created_at", "source_workout_id"),
+            "favorite_route_points" to setOf("id", "route_id", "ordinal", "timestamp")
+        )
+        private val BACKUP_REAL_COLUMNS = mapOf(
+            "workouts" to setOf("distance_meters"),
+            "track_points" to setOf("latitude", "longitude", "accuracy_meters", "altitude_meters", "speed_meters_per_second", "distance_from_previous_meters"),
+            "favorite_routes" to setOf("distance_meters"),
+            "favorite_route_points" to setOf("latitude", "longitude", "accuracy_meters", "altitude_meters", "speed_meters_per_second", "distance_from_previous_meters")
+        )
+        private val BACKUP_TEXT_COLUMNS = mapOf(
+            "daily_steps" to setOf("day_key"),
+            "workouts" to setOf("status", "note"),
+            "favorite_routes" to setOf("name")
+        )
+        private val BACKUP_NULLABLE_COLUMNS = mapOf(
+            "workouts" to setOf("ended_at", "active_since", "note"),
+            "track_points" to setOf("altitude_meters", "speed_meters_per_second"),
+            "favorite_routes" to setOf("source_workout_id"),
+            "favorite_route_points" to setOf("altitude_meters", "speed_meters_per_second")
         )
         private val BACKUP_REQUIRED_COLUMNS = mapOf(
             "daily_steps" to setOf("day_key", "steps", "updated_at"),
