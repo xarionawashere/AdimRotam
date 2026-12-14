@@ -239,6 +239,8 @@ internal class LocalFitnessStore(context: Context) :
             .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
             .apply()
         PhoneDataLayerSync.publishSettings(appContext, SharedSettings(normalized, updatedAt, DeviceSource.PHONE))
+        // A changed target affects the widget even when no new step event arrives.
+        StepWidgetProvider.refreshAll(appContext)
     }
 
     /** Returns the local goal and its last-writer-wins metadata. */
