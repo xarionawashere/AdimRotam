@@ -28,7 +28,7 @@ internal object GpxFileCodec {
         // The Android pull parser normally disables document declarations, but make the intent
         // explicit where the implementation supports the feature.
         runCatching { parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false) }
-        parser.setInput(SizeLimitedInputStream(input, MAX_FILE_BYTES), "UTF-8")
+        parser.setInput(SizeLimitedInputStream(input, MAX_FILE_BYTES), null)
 
         var event = parser.eventType
         var rootSeen = false
@@ -46,66 +46,72 @@ internal object GpxFileCodec {
             when (event) {
                 XmlPullParser.START_TAG -> {
                     val tag = parser.name.lowercase()
+                    val namespace = parser.namespace.orEmpty()
                     if (!rootSeen) {
                         rootSeen = true
                         require(tag == "gpx") { "Seçilen dosyanın kök öğesi GPX değil." }
-                        val namespace = parser.namespace.orEmpty()
-                        require(namespace.isBlank() || namespace == GPX_NAMESPACE || namespace == GPX_NAMESPACE_V10) {
+                        require(isSupportedGpxNamespace(namespace)) {
                             "GPX ad alanı desteklenmiyor."
                         }
                     }
 
-                    when (tag) {
-                        "trkpt", "rtept", "wpt" -> {
-                            require(currentPointKind == null) { "GPX dosyasında iç içe rota noktası bulundu." }
-                            pointCount += 1
-                            require(pointCount <= MAX_POINTS) {
-                                "GPX dosyası en fazla $MAX_POINTS nokta içerebilir."
+                    // Ignore foreign extension elements; their local names may happen to match
+                    // GPX names such as trkpt, ele, or time.
+                    if (isSupportedGpxNamespace(namespace)) {
+                        when (tag) {
+                            "trkpt", "rtept", "wpt" -> {
+                                require(currentPointKind == null) { "GPX dosyasında iç içe rota noktası bulundu." }
+                                pointCount += 1
+                                require(pointCount <= MAX_POINTS) {
+                                    "GPX dosyası en fazla $MAX_POINTS nokta içerebilir."
+                                }
+                                currentPointKind = tag
+                                latitude = parser.getAttributeValue(null, "lat")?.toDoubleOrNull() ?: Double.NaN
+                                longitude = parser.getAttributeValue(null, "lon")?.toDoubleOrNull() ?: Double.NaN
+                                altitude = null
+                                timestamp = 0L
                             }
-                            currentPointKind = tag
-                            latitude = parser.getAttributeValue(null, "lat")?.toDoubleOrNull() ?: Double.NaN
-                            longitude = parser.getAttributeValue(null, "lon")?.toDoubleOrNull() ?: Double.NaN
-                            altitude = null
-                            timestamp = 0L
-                        }
-                        "ele" -> if (currentPointKind != null) {
-                            altitude = parser.nextText().trim().toDoubleOrNull()?.takeIf { it.isFinite() }
-                        }
-                        "time" -> if (currentPointKind != null) {
-                            timestamp = runCatching { Instant.parse(parser.nextText().trim()).toEpochMilli() }
-                                .getOrDefault(0L)
+                            "ele" -> if (currentPointKind != null) {
+                                altitude = parser.nextText().trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+                            }
+                            "time" -> if (currentPointKind != null) {
+                                timestamp = runCatching { Instant.parse(parser.nextText().trim()).toEpochMilli() }
+                                    .getOrDefault(0L)
+                            }
                         }
                     }
                 }
 
                 XmlPullParser.END_TAG -> {
-                    val tag = parser.name.lowercase()
-                    if (tag == currentPointKind) {
-                        val target = when (currentPointKind) {
-                            "trkpt" -> trackPoints
-                            "rtept" -> routePoints
-                            "wpt" -> waypoints
-                            else -> null
+                    if (isSupportedGpxNamespace(parser.namespace.orEmpty())) {
+                        val tag = parser.name.lowercase()
+                        if (tag == currentPointKind) {
+                            val target = when (currentPointKind) {
+                                "trkpt" -> trackPoints
+                                "rtept" -> routePoints
+                                "wpt" -> waypoints
+                                else -> null
+                            }
+                            if (target != null && latitude.isFinite() && longitude.isFinite() &&
+                                latitude in -90.0..90.0 && longitude in -180.0..180.0
+                            ) {
+                                val previous = target.lastOrNull()
+                                val fallbackTimestamp = (previous?.timestampMillis ?: System.currentTimeMillis()) + 1_000L
+                                val distance = previous?.let {
+                                    haversineDistanceMeters(it.latitude, it.longitude, latitude, longitude)
+                                } ?: 0.0
+                                target += WorkoutTrackPoint(
+                                    timestampMillis = timestamp.takeIf { it > 0L } ?: fallbackTimestamp,
+                                    latitude = latitude,
+                                    longitude = longitude,
+                                    accuracyMeters = 0f,
+                                    altitudeMeters = altitude,
+                                    speedMetersPerSecond = null,
+                                    distanceFromPreviousMeters = distance
+                                )
+                            }
+                            currentPointKind = null
                         }
-                        if (target != null && latitude.isFinite() && longitude.isFinite() &&
-                            latitude in -90.0..90.0 && longitude in -180.0..180.0
-                        ) {
-                            val previous = target.lastOrNull()
-                            val fallbackTimestamp = (previous?.timestampMillis ?: System.currentTimeMillis()) + 1_000L
-                            val distance = previous?.let {
-                                haversineDistanceMeters(it.latitude, it.longitude, latitude, longitude)
-                            } ?: 0.0
-                            target += WorkoutTrackPoint(
-                                timestampMillis = timestamp.takeIf { it > 0L } ?: fallbackTimestamp,
-                                latitude = latitude,
-                                longitude = longitude,
-                                accuracyMeters = 0f,
-                                altitudeMeters = altitude,
-                                speedMetersPerSecond = null,
-                                distanceFromPreviousMeters = distance
-                            )
-                        }
-                        currentPointKind = null
                     }
                 }
             }
@@ -117,6 +123,9 @@ internal object GpxFileCodec {
             ?: throw IllegalArgumentException("GPX dosyasında en az iki geçerli track, route veya waypoint noktası bulunmalı.")
         return result
     }
+
+    private fun isSupportedGpxNamespace(namespace: String): Boolean =
+        namespace.isBlank() || namespace == GPX_NAMESPACE || namespace == GPX_NAMESPACE_V10
 
     fun write(output: OutputStream, name: String, points: List<WorkoutTrackPoint>) {
         require(points.size >= 2) { "GPX dışa aktarmak için en az iki rota noktası gerekli." }
