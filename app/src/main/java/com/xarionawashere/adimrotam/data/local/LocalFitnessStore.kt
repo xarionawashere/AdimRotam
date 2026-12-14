@@ -278,6 +278,8 @@ internal class LocalFitnessStore(context: Context) :
         )
     }
 
+    override fun getSharedSettings(): SharedSettings = getDailyGoalSettings()
+
     private fun publishChangedSharedSettings() {
         val lastRevision = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
         val revision = maxOf(System.currentTimeMillis(), lastRevision + 1L)

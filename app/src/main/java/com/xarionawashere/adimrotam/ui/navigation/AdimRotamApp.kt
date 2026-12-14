@@ -88,10 +88,12 @@ import com.xarionawashere.adimrotam.ui.route.RouteScreen
 import com.xarionawashere.adimrotam.ui.history.StepStatisticsSection
 import com.xarionawashere.adimrotam.ui.watch.PhoneWatchStatusScreen
 import com.xarionawashere.adimrotam.StepWidgetProvider
+import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 
 internal data class DashboardSnapshot(
     val steps: Int,
     val goal: Int,
+    val sharedSettings: SharedSettings,
     val trackingEnabled: Boolean,
     val activeWorkout: WorkoutSummary?,
     val recentWorkouts: List<WorkoutSummary>,
@@ -121,6 +123,7 @@ internal fun AdimRotamApp(
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var steps by remember { mutableStateOf(0) }
     var goal by remember { mutableStateOf(store.getDailyGoal()) }
+    var sharedSettings by remember { mutableStateOf(store.getSharedSettings()) }
     var trackingEnabled by remember { mutableStateOf(store.isTrackingEnabled()) }
     var activeWorkout by remember { mutableStateOf<WorkoutSummary?>(null) }
     var recentWorkouts by remember { mutableStateOf(emptyList<WorkoutSummary>()) }
@@ -138,6 +141,7 @@ internal fun AdimRotamApp(
                 DashboardSnapshot(
                     steps = store.getStepsForDay(),
                     goal = store.getDailyGoal(),
+                    sharedSettings = store.getSharedSettings(),
                     trackingEnabled = store.isTrackingEnabled(),
                     activeWorkout = active,
                     recentWorkouts = store.getRecentWorkouts(200),
@@ -150,6 +154,7 @@ internal fun AdimRotamApp(
             }
             steps = snapshot.steps
             goal = snapshot.goal
+            sharedSettings = snapshot.sharedSettings
             trackingEnabled = snapshot.trackingEnabled
             activeWorkout = snapshot.activeWorkout
             recentWorkouts = snapshot.recentWorkouts
@@ -251,6 +256,7 @@ internal fun AdimRotamApp(
 
                     2 -> RouteScreen(
                         store = store,
+                        sharedSettings = sharedSettings,
                         workouts = recentWorkouts,
                         activeWorkout = activeWorkout,
                         onImportGpx = onImportGpx,

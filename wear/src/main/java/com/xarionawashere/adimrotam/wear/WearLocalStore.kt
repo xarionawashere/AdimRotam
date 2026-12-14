@@ -292,14 +292,36 @@ internal class WearLocalStore(context: Context) :
         )
     }
 
-    fun setDailyGoal(goal: Int) {
+    fun setDailyGoal(goal: Int) = updateSharedSettings { current ->
+        current.copy(dailyGoal = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
+    }
+
+    fun setAutoWalkEnabled(enabled: Boolean) = updateSharedSettings { current ->
+        current.copy(autoWalkEnabled = enabled)
+    }
+
+    fun setVoiceCoachEnabled(enabled: Boolean) = updateSharedSettings { current ->
+        current.copy(voiceCoachEnabled = enabled)
+    }
+
+    fun setProfileAge(age: Int) = updateSharedSettings { current ->
+        current.copy(profileAge = age.coerceIn(0, 100))
+    }
+
+    private fun updateSharedSettings(transform: (SharedSettings) -> SharedSettings) {
         val current = getSharedSettings()
-        val updated = current.copy(
-            dailyGoal = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL),
-            updatedAtMillis = maxOf(System.currentTimeMillis(), current.updatedAtMillis + 1L),
-            updatedBy = DeviceSource.WATCH
+        val desired = transform(current)
+        if (desired.dailyGoal == current.dailyGoal &&
+            desired.autoWalkEnabled == current.autoWalkEnabled &&
+            desired.voiceCoachEnabled == current.voiceCoachEnabled &&
+            desired.profileAge == current.profileAge
+        ) return
+        saveSharedSettings(
+            desired.copy(
+                updatedAtMillis = maxOf(System.currentTimeMillis(), current.updatedAtMillis + 1L),
+                updatedBy = DeviceSource.WATCH
+            )
         )
-        saveSharedSettings(updated)
     }
 
     /** Applies remote settings as one revision, without creating a sync loop. */

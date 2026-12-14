@@ -88,6 +88,9 @@ class MainActivity : ComponentActivity() {
     private var todaySteps by mutableIntStateOf(0)
     private var todayWatchSteps by mutableIntStateOf(0)
     private var dailyGoal by mutableIntStateOf(WearLocalStore.DEFAULT_DAILY_GOAL)
+    private var autoWalkEnabled by mutableStateOf(false)
+    private var voiceCoachEnabled by mutableStateOf(false)
+    private var profileAge by mutableIntStateOf(0)
     private var healthStatus by mutableStateOf(WearLocalStore.STATUS_NEEDS_PERMISSION)
     private var walkSession by mutableStateOf(
         WatchWalkSession(false, false, 0L, 0L, 0L, 0, 0, 0L, 0)
@@ -176,6 +179,9 @@ class MainActivity : ComponentActivity() {
                     steps = todaySteps,
                     watchRawSteps = todayWatchSteps,
                     goal = dailyGoal,
+                    autoWalkEnabled = autoWalkEnabled,
+                    voiceCoachEnabled = voiceCoachEnabled,
+                    profileAge = profileAge,
                     status = healthStatus,
                     hasActivityPermission = checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) ==
                         PackageManager.PERMISSION_GRANTED,
@@ -191,13 +197,15 @@ class MainActivity : ComponentActivity() {
                         permissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
                     },
                     onGoalChanged = { change ->
-                        store.setDailyGoal((dailyGoal + change).coerceIn(
-                            WearLocalStore.MIN_DAILY_GOAL, WearLocalStore.MAX_DAILY_GOAL
-                        ))
-                        WearDataLayerSync.publishSettings(this, store.getSharedSettings())
-                        WearDeviceStatusReporter.publish(this, store)
-                        refreshFromStore()
+                        updateSharedSettings {
+                            store.setDailyGoal((dailyGoal + change).coerceIn(
+                                WearLocalStore.MIN_DAILY_GOAL, WearLocalStore.MAX_DAILY_GOAL
+                            ))
+                        }
                     },
+                    onAutoWalkChanged = { enabled -> updateSharedSettings { store.setAutoWalkEnabled(enabled) } },
+                    onVoiceCoachChanged = { enabled -> updateSharedSettings { store.setVoiceCoachEnabled(enabled) } },
+                    onProfileAgeChanged = { age -> updateSharedSettings { store.setProfileAge(age) } },
                     onStartWalk = ::requestStartWalk,
                     onTogglePause = ::toggleWatchWorkoutPause,
                     onFinishWalk = ::finishWatchWorkout,
@@ -246,11 +254,22 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun updateSharedSettings(update: () -> Unit) {
+        update()
+        WearDataLayerSync.publishSettings(this, store.getSharedSettings())
+        WearDeviceStatusReporter.publish(this, store)
+        refreshFromStore()
+    }
+
     private fun refreshFromStore() {
         if (!::store.isInitialized) return
         todaySteps = store.getTodaySteps()
         todayWatchSteps = store.getTodayWatchRawSteps()
-        dailyGoal = store.getDailyGoal()
+        val settings = store.getSharedSettings()
+        dailyGoal = settings.dailyGoal
+        autoWalkEnabled = settings.autoWalkEnabled
+        voiceCoachEnabled = settings.voiceCoachEnabled
+        profileAge = settings.profileAge
         healthStatus = store.getHealthStatus()
         walkSession = walkStore.read()
         elapsedSeconds = walkStore.elapsedSeconds()
@@ -365,6 +384,9 @@ private fun WearAppScreen(
     steps: Int,
     watchRawSteps: Int,
     goal: Int,
+    autoWalkEnabled: Boolean,
+    voiceCoachEnabled: Boolean,
+    profileAge: Int,
     status: String,
     hasActivityPermission: Boolean,
     ambient: Boolean,
@@ -377,6 +399,9 @@ private fun WearAppScreen(
     activeSecondsToday: Long,
     onRequestPermission: () -> Unit,
     onGoalChanged: (Int) -> Unit,
+    onAutoWalkChanged: (Boolean) -> Unit,
+    onVoiceCoachChanged: (Boolean) -> Unit,
+    onProfileAgeChanged: (Int) -> Unit,
     onStartWalk: () -> Unit,
     onTogglePause: () -> Unit,
     onFinishWalk: () -> Unit,
@@ -470,6 +495,9 @@ private fun WearAppScreen(
                     )
                     else -> GoalPage(
                         goal = goal,
+                        autoWalkEnabled = autoWalkEnabled,
+                        voiceCoachEnabled = voiceCoachEnabled,
+                        profileAge = profileAge,
                         ambient = ambient,
                         hasActivityPermission = hasActivityPermission,
                         status = status,
@@ -477,6 +505,9 @@ private fun WearAppScreen(
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onGoalChanged(delta)
                         },
+                        onAutoWalkChanged = onAutoWalkChanged,
+                        onVoiceCoachChanged = onVoiceCoachChanged,
+                        onProfileAgeChanged = onProfileAgeChanged,
                         onRequestPermission = onRequestPermission
                     )
                 }
@@ -758,10 +789,16 @@ private fun WatchConnectionPage(
 @Composable
 private fun GoalPage(
     goal: Int,
+    autoWalkEnabled: Boolean,
+    voiceCoachEnabled: Boolean,
+    profileAge: Int,
     ambient: Boolean,
     hasActivityPermission: Boolean,
     status: String,
     onGoalChanged: (Int) -> Unit,
+    onAutoWalkChanged: (Boolean) -> Unit,
+    onVoiceCoachChanged: (Boolean) -> Unit,
+    onProfileAgeChanged: (Int) -> Unit,
     onRequestPermission: () -> Unit
 ) {
     Column(
@@ -788,6 +825,41 @@ private fun GoalPage(
             }
             Spacer(Modifier.height(6.dp))
             Text("Hedef değişikliği telefona senkronize edilir.", fontSize = 9.sp, color = WearMuted, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            Panel {
+                Text("ORTAK AYARLAR", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = WearTeal)
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("Otomatik algılama", fontSize = 10.sp, color = Color.White, modifier = Modifier.weight(1f))
+                    Button(onClick = { onAutoWalkChanged(!autoWalkEnabled) }, modifier = Modifier.height(29.dp)) {
+                        Text(if (autoWalkEnabled) "AÇIK" else "KAPALI", fontSize = 9.sp)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("Sesli koçluk", fontSize = 10.sp, color = Color.White, modifier = Modifier.weight(1f))
+                    Button(onClick = { onVoiceCoachChanged(!voiceCoachEnabled) }, modifier = Modifier.height(29.dp)) {
+                        Text(if (voiceCoachEnabled) "AÇIK" else "KAPALI", fontSize = 9.sp)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("Profil yaşı", fontSize = 10.sp, color = Color.White, modifier = Modifier.weight(1f))
+                    Button(
+                        onClick = { onProfileAgeChanged((profileAge - 1).coerceAtLeast(0)) },
+                        enabled = profileAge > 0,
+                        modifier = Modifier.size(29.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("−", fontSize = 13.sp) }
+                    Text(if (profileAge == 0) "—" else profileAge.toString(), fontSize = 11.sp, color = WearBlue,
+                        modifier = Modifier.width(28.dp), textAlign = TextAlign.Center)
+                    Button(
+                        onClick = { onProfileAgeChanged((profileAge + 1).coerceAtMost(100)) },
+                        enabled = profileAge < 100,
+                        modifier = Modifier.size(29.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("+", fontSize = 13.sp) }
+                }
+                Text("Bu ayarlar telefonla çift yönlü eşitlenir.", fontSize = 8.sp, color = WearMuted, textAlign = TextAlign.Center)
+            }
             if (!hasActivityPermission) {
                 Spacer(Modifier.height(6.dp))
                 Button(onClick = onRequestPermission, modifier = Modifier.fillMaxWidth().height(38.dp)) {

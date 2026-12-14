@@ -6,6 +6,7 @@ import com.xarionawashere.adimrotam.OfflineMapPackage
 import com.xarionawashere.adimrotam.OfflineMapTile
 import com.xarionawashere.adimrotam.ui.theme.*
 import com.xarionawashere.adimrotam.data.repository.FitnessRepository
+import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 import com.xarionawashere.adimrotam.domain.model.*
 import com.xarionawashere.adimrotam.domain.calculation.*
 import com.xarionawashere.adimrotam.domain.route.*
@@ -81,6 +82,7 @@ import kotlin.math.tan
 @Composable
 internal fun RouteScreen(
     store: FitnessRepository,
+    sharedSettings: SharedSettings,
     workouts: List<WorkoutSummary>,
     activeWorkout: WorkoutSummary?,
     onImportGpx: () -> Unit,
@@ -100,9 +102,15 @@ internal fun RouteScreen(
     var originalPoints by remember { mutableStateOf(emptyList<WorkoutTrackPoint>()) }
     var heartSamples by remember { mutableStateOf(emptyList<HeartRateSample>()) }
     var reverse by rememberSaveable { mutableStateOf(false) }
-    var autoWalk by remember { mutableStateOf(store.isAutoWalkEnabled()) }
-    var voiceCoach by remember { mutableStateOf(store.isVoiceCoachEnabled()) }
-    var profileAge by remember { mutableStateOf(store.getProfileAge()) }
+    var autoWalk by remember(sharedSettings.updatedAtMillis) {
+        mutableStateOf(sharedSettings.autoWalkEnabled)
+    }
+    var voiceCoach by remember(sharedSettings.updatedAtMillis) {
+        mutableStateOf(sharedSettings.voiceCoachEnabled)
+    }
+    var profileAge by remember(sharedSettings.updatedAtMillis) {
+        mutableStateOf(sharedSettings.profileAge)
+    }
     var manualHeartRate by rememberSaveable { mutableStateOf("") }
     var showSaveDialog by remember { mutableStateOf(false) }
     var routeName by remember { mutableStateOf("") }
