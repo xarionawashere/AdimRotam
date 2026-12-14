@@ -149,13 +149,15 @@ Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkl
 
 ### Gerçek cihaz kontrol listesi
 
-- [ ] Telefon adım sayımı başlatıldığında/kapatıldığında ve ekran kilitlendiğinde davranışı doğrula.
-- [ ] Konum iznini reddederek veya GPS'i kapatarak yürüyüşün çökmeden devam ettiğini kontrol et.
+- [ ] Telefon adım sayımını başlat/kapat; ekran kilidi, uygulamadan çıkış ve pil optimizasyonu açık/kapalı durumlarında arka plan davranışını karşılaştır.
+- [ ] Etkinlik tanıma iznini reddet ve sonradan ver; adım takibi durumunun doğru açıklandığını ve izin geri verilince takip hizmetinin toparlandığını kontrol et.
+- [ ] Konum iznini reddederek veya GPS'i kapatarak yürüyüşün çökmeden devam ettiğini; GPS geri açıldığında yeni rota noktalarının gelmesini doğrula.
+- [ ] Uygulama sürecini sistemden sonlandırıp yeniden aç; kayıt/servis durumu tutarlı mı ve çift takip oluşuyor mu kontrol et.
 - [ ] Yürüyüşü başlat, duraklat, devam ettir ve bitir; süre, adım, GPS noktası ve geçmiş kaydını karşılaştır.
 - [ ] Minimum, bozuk ve büyük GPX dosyalarını; geçerli ve bozuk JSON yedeklerini test et.
 - [ ] Widget'ı farklı boyutlarda ekle, hedefi değiştir ve güncellenmesini kontrol et.
 - [ ] Wear OS'ta etkinlik tanıma izni, Health Services desteği, yeniden başlatma ve ambient ekran durumlarını dene.
-- [ ] Saat ve telefonu eşleştir; çevrimdışı/yeniden bağlantı senaryosunda adım ve hedeflerin eşitlenmesini kontrol et.
+- [ ] Telefon hedefini değiştir, ardından saat hedefini ayrı olarak değiştir; her iki yönün de aynı değere uzlaştığını ve eski çevrimdışı hedefin yeni hedefi ezmediğini kontrol et.
 - [ ] İki cihazda adım sayımı aynı anda çalışırken günlük toplamın iki katına çıkmadığını dene.
 - [ ] Saat durumu ekranında pil/şarj, son rapor, hedef uyumu ve PING/PONG ölçümünü gerçek saatte doğrula; rapor 5 dakikadan eskiyken uyarı gösterildiğini ve Yenile'nin yeni rapor istediğini kontrol et.
 - [ ] Telefon-saat bağlantısını kesip yeniden kur; son raporun eski/yenilendi durumlarını, günlük hedefin iki yönde uzlaşmasını ve aynı anda iki cihaz adım sayarken birleşik toplamı karşılaştır.
