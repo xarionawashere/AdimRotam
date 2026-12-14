@@ -619,7 +619,7 @@ private fun WatchConnectionPage(
         }
         Spacer(Modifier.height(8.dp))
         Panel {
-            Text("Son telefon eşitlemesi", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Son telefon iletişimi", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Spacer(Modifier.height(3.dp))
             Text(formatDateTime(lastSyncMillis), fontSize = 10.sp, color = WearMuted)
             Spacer(Modifier.height(7.dp))
