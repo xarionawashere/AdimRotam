@@ -20,10 +20,14 @@ internal class WearDataLayerListenerService : WearableListenerService() {
     override fun onDataChanged(dataEvents: DataEventBuffer) {
         try {
             dataEvents.forEach { event ->
-                if (event.type == DataEvent.TYPE_CHANGED) handleChangedItem(event.dataItem)
+                if (event.type == DataEvent.TYPE_CHANGED) {
+                    // A bad or stale DataItem must not prevent valid later samples from being applied.
+                    runCatching { handleChangedItem(event.dataItem) }
+                        .onFailure { Log.w(TAG, "Could not apply one Wear Data Layer item.", it) }
+                }
             }
         } catch (error: Exception) {
-            Log.w(TAG, "Could not apply a Wear Data Layer update.", error)
+            Log.w(TAG, "Could not iterate Wear Data Layer updates.", error)
         } finally {
             dataEvents.release()
         }
@@ -36,6 +40,8 @@ internal class WearDataLayerListenerService : WearableListenerService() {
             path.startsWith(SyncPaths.STEP_SAMPLE_PREFIX) -> {
                 val id = data.getString(SyncDataKeys.ID) ?: return
                 val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) ?: return
+                // Only phone-originated intervals are applied here; the watch owns its own samples.
+                if (source != DeviceSource.PHONE) return
                 recordPhoneSync(source)
                 val known = data.getBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, false)
                 val sample = StepSampleWindow(
@@ -57,6 +63,7 @@ internal class WearDataLayerListenerService : WearableListenerService() {
             }
             path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
                 val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
+                if (source != DeviceSource.PHONE) return
                 recordPhoneSync(source)
                 val settings = SharedSettings(
                     dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
