@@ -60,9 +60,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${ADIMROTAM_SIGNING_BUNDLE_BASE64:-}" ]]; then
-            echo "ADIMROTAM_STABLE_DEBUG_SIGNING=false" >> "$GITHUB_ENV"
-            echo "::warning title=Stable APK signing not configured::APK artifacts will use a temporary CI debug key and may not update an existing installation. Configure the ADIMROTAM_SIGNING_BUNDLE_BASE64 repository secret."
-            exit 0
+            echo "::error title=Persistent APK signing not configured::Release APKs will not be built without ADIMROTAM_SIGNING_BUNDLE_BASE64."
+            exit 1
           fi
 
           KEYSTORE_PATH="$RUNNER_TEMP/adimrotam-debug.keystore"
@@ -118,8 +117,8 @@ jobs:
             exit 1
           fi
 
-      - name: Run unit tests, lint, and build phone and Wear debug APKs
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug :wear:assembleDebug
+      - name: Run unit tests, lint, and build signed phone and Wear release APKs
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleRelease :wear:assembleRelease
 
       - name: Verify phone and Wear APK signing identity
         shell: bash
@@ -135,8 +134,8 @@ jobs:
             "$APKSIGNER" verify --print-certs "$1" |
               awk -F': ' '/certificate SHA-256 digest:/ { gsub(/:/, "", $2); gsub(/[[:space:]]/, "", $2); print toupper($2); exit }'
           }
-          PHONE_CERT="$(cert_digest app/build/outputs/apk/debug/app-debug.apk)"
-          WEAR_CERT="$(cert_digest wear/build/outputs/apk/debug/wear-debug.apk)"
+          PHONE_CERT="$(cert_digest app/build/outputs/apk/release/app-release.apk)"
+          WEAR_CERT="$(cert_digest wear/build/outputs/apk/release/wear-release.apk)"
           if [[ -z "$PHONE_CERT" || -z "$WEAR_CERT" ]]; then
             echo "Could not read the signing certificate from both APKs." >&2
             exit 1
@@ -150,39 +149,21 @@ jobs:
           echo "ADIMROTAM_APK_CERT_SHA256=$PHONE_CERT" >> "$GITHUB_ENV"
           echo "Phone and Wear APK signing identities match: $PHONE_CERT"
 
-      - name: Upload stable-signing Android APK
+      - name: Upload persistent-signing Android release APK
         if: github.event_name != 'pull_request' && env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: adimrotam-android-apk-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: adimrotam-android-release-apk-${{ github.run_number }}
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload stable-signing Wear OS APK
+      - name: Upload persistent-signing Wear OS release APK
         if: github.event_name != 'pull_request' && env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: adimrotam-wear-apk-${{ github.run_number }}
-          path: wear/build/outputs/apk/debug/wear-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload temporary-signing Android APK (may not update existing installs)
-        if: github.event_name == 'pull_request' || env.ADIMROTAM_STABLE_DEBUG_SIGNING != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: adimrotam-android-apk-temporary-signing-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload temporary-signing Wear OS APK (may not update existing installs)
-        if: github.event_name == 'pull_request' || env.ADIMROTAM_STABLE_DEBUG_SIGNING != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: adimrotam-wear-apk-temporary-signing-${{ github.run_number }}
-          path: wear/build/outputs/apk/debug/wear-debug.apk
+          name: adimrotam-wear-release-apk-${{ github.run_number }}
+          path: wear/build/outputs/apk/release/wear-release.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -196,7 +177,7 @@ jobs:
             echo "- Unit tests: passed"
             echo "- Android lint: passed"
             if [[ "${ADIMROTAM_STABLE_DEBUG_SIGNING:-false}" == "true" ]]; then
-              echo "- APK signing: stable dedicated debug keystore configured"
+              echo "- APK signing: persistent configured key applied to release builds"
               echo "- Phone APK: uploaded as adimrotam-android-apk artifact"
               echo "- Wear OS APK: uploaded as adimrotam-wear-apk artifact"
             else
