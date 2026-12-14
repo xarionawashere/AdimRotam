@@ -122,7 +122,7 @@ internal fun PhoneWatchStatusScreen() {
                 Text("Saat durumu", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(3.dp))
-                Text("Bağlantı, pil ve yerel senkronizasyon", fontSize = 12.sp,
+                Text("Bağlantı, pil ve adım verisi aktarımı", fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Button(
@@ -198,7 +198,7 @@ internal fun PhoneWatchStatusScreen() {
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("SON BAŞARILI AKTARIM", fontSize = 9.sp, letterSpacing = 0.5.sp,
+                        Text("SON ADIM/HEDEF AKTARIMI", fontSize = 9.sp, letterSpacing = 0.5.sp,
                             fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(3.dp))
                         Text(formatDateTime(s.lastSyncMillis), fontWeight = FontWeight.SemiBold,
@@ -301,6 +301,23 @@ internal fun PhoneWatchStatusScreen() {
                     accent = StatusGood,
                     modifier = Modifier.weight(1f)
                 )
+            }
+            if ((s.rawWatchSteps ?: 0) > 0 && s.phoneMergedSteps == 0) {
+                StatusCard {
+                    Text(
+                        "Saatte adım var; telefona yansımamış",
+                        color = StatusWarning,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "Son saat raporu ${formatCount(s.rawWatchSteps ?: 0)} ham adım gösteriyor, ancak telefonun günlük toplamı 0. Yenile düğmesi saatte saklanan adım örneklerini yeniden göndermeyi dener.",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
             }
             StatusCard {
                 InfoRow("Telefonda günlük toplam", formatCount(s.phoneMergedSteps) + " adım")
