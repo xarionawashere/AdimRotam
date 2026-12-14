@@ -91,9 +91,8 @@ internal class LocalFitnessStore(context: Context) :
         db.execSQL("CREATE INDEX index_track_points_workout_time ON track_points(workout_id, timestamp)")
         createFeatureTables(db)
         createStepSamplesTable(db)
-        if (!preferences.contains(KEY_STEP_SYNC_CUTOFF_MILLIS)) {
-            preferences.edit().putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, System.currentTimeMillis()).apply()
-        }
+        // A fresh database has no legacy daily-step totals to protect. Leave the sync cutoff
+        // unset so samples already collected by the watch today can be imported on first launch.
     }
 
     private fun createFeatureTables(db: SQLiteDatabase) {
@@ -316,6 +315,20 @@ internal class LocalFitnessStore(context: Context) :
         if (!sample.isValid() || sample.stepCount <= 0) return null
         val cutoff = preferences.getLong(KEY_STEP_SYNC_CUTOFF_MILLIS, 0L)
         if (cutoff <= 0L || sample.deviceSource == DeviceSource.PHONE || sample.startTimeMillis >= cutoff) return sample
+
+        // On an upgraded install, an old phone daily_steps total may already include this
+        // day's activity. Backfill same-day watch data only when the current total is fully
+        // explained by interval samples and therefore has no legacy phone-only baseline.
+        val zone = ZoneId.systemDefault()
+        val sampleDayKey = Instant.ofEpochMilli(sample.startTimeMillis).atZone(zone).toLocalDate().toString()
+        val legacyBaselineSteps = (
+            getStepsForDay(sampleDayKey) - mergedStepsForDay(readableDatabase, sampleDayKey)
+        ).coerceAtLeast(0)
+        if (StepSampleImportPolicy.shouldBackfillSameDaySampleBeforeCutoff(
+                sample.startTimeMillis, cutoff, legacyBaselineSteps, zone
+            )
+        ) return sample
+
         if (sample.endTimeMillis <= cutoff) return null
         val duration = sample.endTimeMillis - sample.startTimeMillis
         if (duration <= 0L) return null
