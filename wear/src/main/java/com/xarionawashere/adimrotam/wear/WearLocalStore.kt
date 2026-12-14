@@ -144,10 +144,7 @@ internal class WearLocalStore(context: Context) :
     fun applySharedSettings(settings: SharedSettings): Boolean {
         if (!settings.isValid()) return false
         val local = getSharedSettings()
-        val incomingWins = settings.updatedAtMillis > local.updatedAtMillis ||
-            (settings.updatedAtMillis == local.updatedAtMillis &&
-                settings.updatedBy.wireValue > local.updatedBy.wireValue)
-        if (!incomingWins) return false
+        if (!settings.isNewerThan(local)) return false
         val db = writableDatabase
         db.beginTransaction()
         try {
