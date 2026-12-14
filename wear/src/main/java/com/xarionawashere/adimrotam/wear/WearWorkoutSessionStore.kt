@@ -13,7 +13,9 @@ internal data class WatchWalkSession(
     val startSteps: Int,
     val lastSteps: Int,
     val lastDurationSeconds: Long,
-    val lastCalories: Int
+    val lastCalories: Int,
+    val accumulatedSteps: Int = 0,
+    val segmentStartSteps: Int = 0
 )
 
 internal class WearWorkoutSessionStore(context: Context) {
@@ -28,7 +30,9 @@ internal class WearWorkoutSessionStore(context: Context) {
         startSteps = prefs.getInt(KEY_START_STEPS, 0),
         lastSteps = prefs.getInt(KEY_LAST_STEPS, 0),
         lastDurationSeconds = prefs.getLong(KEY_LAST_DURATION, 0L),
-        lastCalories = prefs.getInt(KEY_LAST_CALORIES, 0)
+        lastCalories = prefs.getInt(KEY_LAST_CALORIES, 0),
+        accumulatedSteps = prefs.getInt(KEY_ACCUMULATED_STEPS, 0).coerceAtLeast(0),
+        segmentStartSteps = prefs.getInt(KEY_SEGMENT_START_STEPS, prefs.getInt(KEY_START_STEPS, 0))
     )
 
     fun start(currentSteps: Int, now: Long = System.currentTimeMillis()) {
@@ -39,10 +43,12 @@ internal class WearWorkoutSessionStore(context: Context) {
             .putLong(KEY_PAUSED_AT, 0L)
             .putLong(KEY_PAUSED_DURATION, 0L)
             .putInt(KEY_START_STEPS, currentSteps.coerceAtLeast(0))
+            .putInt(KEY_SEGMENT_START_STEPS, currentSteps.coerceAtLeast(0))
+            .putInt(KEY_ACCUMULATED_STEPS, 0)
             .apply()
     }
 
-    fun togglePause(now: Long = System.currentTimeMillis()) {
+    fun togglePause(currentSteps: Int, now: Long = System.currentTimeMillis()) {
         val state = read()
         if (!state.active) return
         if (state.paused) {
@@ -51,9 +57,17 @@ internal class WearWorkoutSessionStore(context: Context) {
                 .putBoolean(KEY_PAUSED, false)
                 .putLong(KEY_PAUSED_AT, 0L)
                 .putLong(KEY_PAUSED_DURATION, state.pausedDurationMillis + pauseSpan)
+                .putInt(KEY_SEGMENT_START_STEPS, currentSteps.coerceAtLeast(0))
                 .apply()
         } else {
-            prefs.edit().putBoolean(KEY_PAUSED, true).putLong(KEY_PAUSED_AT, now).apply()
+            val segmentSteps = (currentSteps - state.segmentStartSteps).coerceAtLeast(0)
+            val accumulatedSteps = (state.accumulatedSteps.toLong() + segmentSteps.toLong())
+                .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            prefs.edit()
+                .putBoolean(KEY_PAUSED, true)
+                .putLong(KEY_PAUSED_AT, now)
+                .putInt(KEY_ACCUMULATED_STEPS, accumulatedSteps)
+                .apply()
         }
     }
 
@@ -78,7 +92,11 @@ internal class WearWorkoutSessionStore(context: Context) {
 
     fun finish(currentSteps: Int, now: Long = System.currentTimeMillis()): WatchWalkSession {
         val state = read()
-        val summarySteps = (currentSteps - state.startSteps).coerceAtLeast(0)
+        if (!state.active) return state
+        val finalSegmentSteps = if (state.paused) 0 else
+            (currentSteps - state.segmentStartSteps).coerceAtLeast(0)
+        val summarySteps = (state.accumulatedSteps.toLong() + finalSegmentSteps.toLong())
+            .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         val duration = elapsedSeconds(now)
         val calories = (summarySteps * CALORIES_PER_STEP).toInt().coerceAtLeast(0)
         val zone = ZoneId.systemDefault()
@@ -90,6 +108,7 @@ internal class WearWorkoutSessionStore(context: Context) {
             .putBoolean(KEY_PAUSED, false)
             .putLong(KEY_PAUSED_AT, 0L)
             .putInt(KEY_LAST_STEPS, summarySteps)
+            .putInt(KEY_ACCUMULATED_STEPS, summarySteps)
             .putLong(KEY_LAST_DURATION, duration)
             .putInt(KEY_LAST_CALORIES, calories)
             .putString(KEY_ACTIVE_DAY, today)
@@ -105,6 +124,8 @@ internal class WearWorkoutSessionStore(context: Context) {
         private const val KEY_PAUSED_AT = "paused_at"
         private const val KEY_PAUSED_DURATION = "paused_duration"
         private const val KEY_START_STEPS = "start_steps"
+        private const val KEY_SEGMENT_START_STEPS = "segment_start_steps"
+        private const val KEY_ACCUMULATED_STEPS = "accumulated_steps"
         private const val KEY_LAST_STEPS = "last_steps"
         private const val KEY_LAST_DURATION = "last_duration_seconds"
         private const val KEY_LAST_CALORIES = "last_calories"
