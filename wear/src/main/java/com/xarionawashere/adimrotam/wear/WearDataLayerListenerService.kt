@@ -199,11 +199,7 @@ internal class WearDataLayerListenerService : WearableListenerService() {
         } ?: return
         val serviceIntent = Intent(applicationContext, WearWorkoutTrackingService::class.java).setAction(action)
         runCatching {
-            if (action == WearWorkoutTrackingService.ACTION_RESUME) {
-                ContextCompat.startForegroundService(applicationContext, serviceIntent)
-            } else {
-                applicationContext.startService(serviceIntent)
-            }
+            ContextCompat.startForegroundService(applicationContext, serviceIntent)
         }.onFailure { Log.w(TAG, "Could not apply phone workout command $commandName.", it) }
     }
 

@@ -167,18 +167,11 @@ internal class WearWorkoutSessionStore(context: Context) {
         ).takeIf { it.isValid() }
     }
 
-    fun togglePause(currentSteps: Int, now: Long = System.currentTimeMillis()) {
+    /** Explicit pause state is safe to replay; duplicate PAUSE/RESUME commands do not toggle twice. */
+    fun setPaused(shouldPause: Boolean, currentSteps: Int, now: Long = System.currentTimeMillis()) {
         val state = read()
-        if (!state.active) return
-        if (state.paused) {
-            val pauseSpan = (now - state.pausedAtMillis).coerceAtLeast(0L)
-            prefs.edit()
-                .putBoolean(KEY_PAUSED, false)
-                .putLong(KEY_PAUSED_AT, 0L)
-                .putLong(KEY_PAUSED_DURATION, state.pausedDurationMillis + pauseSpan)
-                .putInt(KEY_SEGMENT_START_STEPS, currentSteps.coerceAtLeast(0))
-                .apply()
-        } else {
+        if (!state.active || state.paused == shouldPause) return
+        if (shouldPause) {
             val segmentSteps = (currentSteps - state.segmentStartSteps).coerceAtLeast(0)
             val accumulatedSteps = (state.accumulatedSteps.toLong() + segmentSteps.toLong())
                 .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -187,7 +180,20 @@ internal class WearWorkoutSessionStore(context: Context) {
                 .putLong(KEY_PAUSED_AT, now)
                 .putInt(KEY_ACCUMULATED_STEPS, accumulatedSteps)
                 .apply()
+        } else {
+            val pauseSpan = (now - state.pausedAtMillis).coerceAtLeast(0L)
+            prefs.edit()
+                .putBoolean(KEY_PAUSED, false)
+                .putLong(KEY_PAUSED_AT, 0L)
+                .putLong(KEY_PAUSED_DURATION, state.pausedDurationMillis + pauseSpan)
+                .putInt(KEY_SEGMENT_START_STEPS, currentSteps.coerceAtLeast(0))
+                .apply()
         }
+    }
+
+    /** UI convenience only; transported commands should use explicit setPaused() states. */
+    fun togglePause(currentSteps: Int, now: Long = System.currentTimeMillis()) {
+        setPaused(!read().paused, currentSteps, now)
     }
 
     fun elapsedSeconds(now: Long = System.currentTimeMillis()): Long {

@@ -62,34 +62,43 @@ internal class WearWorkoutTrackingService : Service() {
         latestSteps = savedSession.currentExerciseSteps
         latestDistance = savedSession.currentDistanceMeters
         lastEmittedSteps = latestSteps
-        lastStepSampleEndMillis = if (savedSession.active) System.currentTimeMillis() else 0L
+        // New sessions use Health Services' actual first interval; recovered sessions resume at now.
+        lastStepSampleEndMillis =
+            if (savedSession.active && latestSteps > 0) System.currentTimeMillis() else 0L
         exerciseClient = HealthServices.getClient(this).exerciseClient
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_RESTORE
-        if (action == ACTION_START || action == ACTION_RESUME || action == ACTION_RESTORE) startAsForeground()
+        if (action in setOf(ACTION_START, ACTION_PAUSE, ACTION_RESUME, ACTION_FINISH, ACTION_RESTORE)) {
+            startAsForeground()
+        }
         commandWorker.execute {
             runCatching {
                 when (action) {
                     ACTION_START -> startExercise()
                     ACTION_RESTORE -> restoreExercise()
                     ACTION_PAUSE -> {
+                        exerciseClient.setUpdateCallback(worker, updateCallback)
                         exerciseClient.pauseExerciseAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         worker.submit { }.get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                        workoutStore.togglePause(latestSteps)
+                        workoutStore.setPaused(true, latestSteps)
                         lastStepSampleEndMillis = System.currentTimeMillis()
                         broadcastRefresh()
                     }
                     ACTION_RESUME -> {
+                        exerciseClient.setUpdateCallback(worker, updateCallback)
                         exerciseClient.resumeExerciseAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         worker.submit { }.get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                        workoutStore.togglePause(latestSteps)
+                        workoutStore.setPaused(false, latestSteps)
                         lastStepSampleEndMillis = System.currentTimeMillis()
                         broadcastRefresh()
                     }
-                    ACTION_FINISH -> finishExercise()
+                    ACTION_FINISH -> {
+                        exerciseClient.setUpdateCallback(worker, updateCallback)
+                        finishExercise()
+                    }
                 }
             }.onFailure { error ->
                 Log.e(TAG, "Health Services walk operation failed: $action", error)
