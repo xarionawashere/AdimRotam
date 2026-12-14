@@ -163,7 +163,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::store.isInitialized) PhoneDataLayerSync.publishLocalState(applicationContext)
+        if (::store.isInitialized) {
+            PhoneDataLayerSync.publishLocalState(applicationContext)
+            // Catch up watch intervals that were retained locally after a missed or failed transfer.
+            PhoneDataLayerSync.requestWatchReplay(applicationContext)
+        }
     }
 
     private fun performIoTask(
