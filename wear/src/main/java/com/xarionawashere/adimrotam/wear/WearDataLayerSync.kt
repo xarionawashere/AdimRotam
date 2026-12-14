@@ -230,7 +230,7 @@ internal object WearDataLayerSync {
         withStore(context, "acknowledge phone-applied item") { app, store ->
             store.acknowledgeSyncItem(syncId)
             if (durableAckUri != null) {
-                Wearable.getDataClient(app).deleteDataItem(durableAckUri)
+                Wearable.getDataClient(app).deleteDataItems(durableAckUri)
                     .addOnFailureListener { error ->
                         Log.w(TAG, "Could not delete consumed durable ACK item for $syncId.", error)
                     }
