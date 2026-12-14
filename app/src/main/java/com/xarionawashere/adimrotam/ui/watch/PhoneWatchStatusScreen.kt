@@ -131,12 +131,13 @@ internal fun PhoneWatchStatusScreen() {
             val s = snapshot ?: PhoneWatchStatusRepository.Snapshot()
             val tone = when {
                 !s.connected -> StatusBad
-                s.weakConnection -> StatusWarning
+                s.statusStale || s.weakConnection -> StatusWarning
                 else -> StatusGood
             }
             val stateLabel = when {
                 !s.connected -> "Bağlı değil"
-                s.weakConnection -> "Bağlı · veri gecikiyor"
+                s.statusStale -> "Bağlı · son durum eski"
+                s.weakConnection -> "Bağlı · yanıt yavaş"
                 else -> "Bağlı"
             }
 
@@ -198,6 +199,32 @@ internal fun PhoneWatchStatusScreen() {
                     lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (s.connected && s.statusStale) {
+                StatusCard {
+                    Text(
+                        if (s.lastActiveMillis == null) "Saatten henüz durum raporu alınmadı"
+                        else "Saatin son durum raporu eski",
+                        color = StatusWarning,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "Son rapor: ${s.lastActiveMillis?.let(::formatDateTime) ?: "Henüz yok"}. Pil, adım kaynağı ve Health Services bilgileri güncel olmayabilir.",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "Yenile düğmesi saatten yeni bir durum raporu ister; saat çevrimdışıysa son rapor eski kalır.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
             }
 
             SectionHeading("Saat donanımı")
