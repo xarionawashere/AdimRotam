@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val syncMonitorHandler = Handler(Looper.getMainLooper())
     @Volatile private var syncMonitorActive = false
+    private var syncMonitorGeneration = 0
     private var previouslyConnectedToWatch: Boolean? = null
     private var pendingAction: String? = null
     private var notificationPermissionPrompted = false
@@ -33,9 +34,10 @@ class MainActivity : ComponentActivity() {
     private val watchConnectionPoller = object : Runnable {
         override fun run() {
             if (!syncMonitorActive || !::store.isInitialized) return
+            val generation = syncMonitorGeneration
             runCatching {
                 Wearable.getNodeClient(applicationContext).connectedNodes.addOnCompleteListener { task ->
-                    if (!syncMonitorActive) return@addOnCompleteListener
+                    if (!syncMonitorActive || generation != syncMonitorGeneration) return@addOnCompleteListener
                     if (task.isSuccessful) {
                         val connected = !task.result.isNullOrEmpty()
                         if (connected && previouslyConnectedToWatch == false) {
@@ -43,10 +45,14 @@ class MainActivity : ComponentActivity() {
                         }
                         previouslyConnectedToWatch = connected
                     }
-                    if (syncMonitorActive) syncMonitorHandler.postDelayed(this, 15_000L)
+                    if (syncMonitorActive && generation == syncMonitorGeneration) {
+                        syncMonitorHandler.postDelayed(this, 15_000L)
+                    }
                 }
             }.onFailure {
-                if (syncMonitorActive) syncMonitorHandler.postDelayed(this, 15_000L)
+                if (syncMonitorActive && generation == syncMonitorGeneration) {
+                    syncMonitorHandler.postDelayed(this, 15_000L)
+                }
             }
         }
     }
@@ -195,6 +201,7 @@ class MainActivity : ComponentActivity() {
             // Prioritize watch catch-up before queueing the phone's potentially large local replay.
             PhoneDataLayerSync.requestWatchReplay(applicationContext)
             PhoneDataLayerSync.publishLocalState(applicationContext)
+            syncMonitorGeneration += 1
             syncMonitorActive = true
             syncMonitorHandler.removeCallbacks(watchConnectionPoller)
             syncMonitorHandler.post(watchConnectionPoller)
@@ -203,6 +210,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         syncMonitorActive = false
+        syncMonitorGeneration += 1
         syncMonitorHandler.removeCallbacks(watchConnectionPoller)
         super.onPause()
     }
@@ -227,6 +235,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         syncMonitorActive = false
+        syncMonitorGeneration += 1
         syncMonitorHandler.removeCallbacks(watchConnectionPoller)
         ioExecutor.shutdown()
         super.onDestroy()
