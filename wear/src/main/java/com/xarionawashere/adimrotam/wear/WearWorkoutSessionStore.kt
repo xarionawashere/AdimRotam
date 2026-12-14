@@ -3,6 +3,7 @@ package com.xarionawashere.adimrotam.wear
 import android.content.Context
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
+import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -20,7 +21,8 @@ internal data class WatchWalkSession(
     val accumulatedSteps: Int = 0,
     val segmentStartSteps: Int = 0,
     val currentExerciseSteps: Int = 0,
-    val currentDistanceMeters: Double = 0.0
+    val currentDistanceMeters: Double = 0.0,
+    val remoteWorkout: SharedWorkoutRecord? = null
 )
 
 internal class WearWorkoutSessionStore(context: Context) {
@@ -39,7 +41,8 @@ internal class WearWorkoutSessionStore(context: Context) {
         accumulatedSteps = prefs.getInt(KEY_ACCUMULATED_STEPS, 0).coerceAtLeast(0),
         segmentStartSteps = prefs.getInt(KEY_SEGMENT_START_STEPS, prefs.getInt(KEY_START_STEPS, 0)),
         currentExerciseSteps = prefs.getInt(KEY_EXERCISE_STEPS, 0).coerceAtLeast(0),
-        currentDistanceMeters = prefs.getFloat(KEY_EXERCISE_DISTANCE, 0f).toDouble().coerceAtLeast(0.0)
+        currentDistanceMeters = prefs.getFloat(KEY_EXERCISE_DISTANCE, 0f).toDouble().coerceAtLeast(0.0),
+        remoteWorkout = readRemoteWorkout()
     )
 
     fun start(currentSteps: Int, now: Long = System.currentTimeMillis()) {
@@ -55,6 +58,8 @@ internal class WearWorkoutSessionStore(context: Context) {
             .putInt(KEY_ACCUMULATED_STEPS, 0)
             .putInt(KEY_EXERCISE_STEPS, 0)
             .putFloat(KEY_EXERCISE_DISTANCE, 0f)
+            .remove(KEY_REMOTE_WORKOUT)
+            .putLong(KEY_LAST_PHONE_METRICS_UPDATED_AT, 0L)
             .apply()
     }
 
@@ -68,6 +73,70 @@ internal class WearWorkoutSessionStore(context: Context) {
     }
 
     fun currentSessionId(): String = prefs.getString(KEY_SESSION_ID, null).orEmpty()
+
+    /** Store the phone-owned active workout so the watch renders the same live session. */
+    fun setRemoteWorkout(record: SharedWorkoutRecord): Boolean {
+        if (!record.isValid() || record.source != DeviceSource.PHONE) return false
+        val current = readRemoteWorkout()
+        if (current != null) {
+            if (current.id == record.id && record.updatedAtMillis <= current.updatedAtMillis) return false
+            if (current.id != record.id && record.startedAtMillis < current.startedAtMillis) return false
+        }
+        prefs.edit().putString(KEY_REMOTE_WORKOUT, record.toRemoteJson()).apply()
+        return true
+    }
+
+    /** Apply phone GPS metrics only to the matching active watch-owned session. */
+    fun updatePhoneMetrics(
+        sessionId: String,
+        steps: Int,
+        distanceMeters: Double,
+        updatedAtMillis: Long
+    ): Boolean {
+        if (sessionId.isBlank() || steps < 0 || !distanceMeters.isFinite() ||
+            distanceMeters < 0.0 || updatedAtMillis <= prefs.getLong(KEY_LAST_PHONE_METRICS_UPDATED_AT, 0L)
+        ) return false
+        val state = read()
+        if (!state.active || currentSessionId() != sessionId) return false
+        updateExerciseMetrics(steps, distanceMeters)
+        prefs.edit().putLong(KEY_LAST_PHONE_METRICS_UPDATED_AT, updatedAtMillis).apply()
+        return true
+    }
+
+    private fun readRemoteWorkout(): SharedWorkoutRecord? =
+        prefs.getString(KEY_REMOTE_WORKOUT, null)?.let { json ->
+            runCatching {
+                val value = JSONObject(json)
+                val source = DeviceSource.fromWireValue(value.getString("source")) ?: return@runCatching null
+                SharedWorkoutRecord(
+                    id = value.getString("id"),
+                    source = source,
+                    startedAtMillis = value.getLong("started_at"),
+                    endedAtMillis = value.optLong("ended_at", 0L).takeIf { it > 0L },
+                    durationSeconds = value.getLong("duration_seconds"),
+                    distanceMeters = value.getDouble("distance_meters"),
+                    steps = value.getInt("steps"),
+                    calories = value.getInt("calories"),
+                    status = value.getString("status"),
+                    updatedAtMillis = value.getLong("updated_at"),
+                    paused = value.optBoolean("paused", false)
+                ).takeIf { it.isValid() && it.source == DeviceSource.PHONE }
+            }.getOrNull()
+        }
+
+    private fun SharedWorkoutRecord.toRemoteJson(): String = JSONObject()
+        .put("id", id)
+        .put("source", source.wireValue)
+        .put("started_at", startedAtMillis)
+        .put("ended_at", endedAtMillis ?: 0L)
+        .put("duration_seconds", durationSeconds)
+        .put("distance_meters", distanceMeters)
+        .put("steps", steps)
+        .put("calories", calories)
+        .put("status", status)
+        .put("updated_at", updatedAtMillis)
+        .put("paused", paused)
+        .toString()
 
     fun cancelActiveSession() {
         prefs.edit()
@@ -87,13 +156,14 @@ internal class WearWorkoutSessionStore(context: Context) {
             startedAtMillis = state.startedAtMillis,
             endedAtMillis = null,
             durationSeconds = elapsedSeconds(),
-            distanceMeters = distanceMeters.coerceAtLeast(0.0),
+            distanceMeters = maxOf(distanceMeters, state.currentDistanceMeters).coerceAtLeast(0.0),
             steps = (state.accumulatedSteps.toLong() +
-                (steps - state.segmentStartSteps).coerceAtLeast(0).toLong())
+                (maxOf(steps, state.currentExerciseSteps) - state.segmentStartSteps).coerceAtLeast(0).toLong())
                 .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
             calories = calories.coerceAtLeast(0),
             status = "IN_PROGRESS",
-            updatedAtMillis = nextUpdatedAt()
+            updatedAtMillis = nextUpdatedAt(),
+            paused = state.paused
         ).takeIf { it.isValid() }
     }
 
@@ -218,6 +288,8 @@ internal class WearWorkoutSessionStore(context: Context) {
         private const val KEY_LAST_STARTED_AT = "last_started_at"
         private const val KEY_LAST_ENDED_AT = "last_ended_at"
         private const val KEY_LAST_UPDATED_AT = "last_updated_at"
+        private const val KEY_REMOTE_WORKOUT = "remote_phone_workout"
+        private const val KEY_LAST_PHONE_METRICS_UPDATED_AT = "last_phone_metrics_updated_at"
         private const val KEY_ACTIVE_DAY = "active_day"
         private const val KEY_ACTIVE_DAY_SECONDS = "active_day_seconds"
         private const val CALORIES_PER_STEP = 0.04

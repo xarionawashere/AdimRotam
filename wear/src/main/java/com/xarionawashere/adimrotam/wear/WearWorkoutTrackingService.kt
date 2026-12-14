@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.SystemClock
 import android.util.Log
 import androidx.health.services.client.ExerciseClient
 import androidx.health.services.client.ExerciseUpdateCallback
@@ -23,7 +22,6 @@ import androidx.core.app.NotificationCompat
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
-import java.time.Instant
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -161,12 +159,13 @@ internal class WearWorkoutTrackingService : Service() {
         }
         workoutStore.updateExerciseMetrics(latestSteps, latestDistance)
 
-        val bootInstant = Instant.ofEpochMilli(System.currentTimeMillis() - SystemClock.elapsedRealtime())
-        val end = stepPoint?.end?.toEpochMilli()?.let { it + bootInstant.toEpochMilli() }
-            ?: System.currentTimeMillis()
+        // Health Services already exposes wall-clock Instants. Adding the device boot time
+        // again shifts samples into the future and can make the store reject their intervals.
+        val rawEnd = stepPoint?.end?.toEpochMilli() ?: System.currentTimeMillis()
         val start = lastStepSampleEndMillis.takeIf { it > 0L }
-            ?: stepPoint?.start?.toEpochMilli()?.let { it + bootInstant.toEpochMilli() }
-            ?: end - 1L
+            ?: stepPoint?.start?.toEpochMilli()?.takeIf { it < rawEnd }
+            ?: rawEnd - 1L
+        val end = maxOf(rawEnd, start + 1L)
         val previousSteps = lastEmittedSteps
         val stepDelta = (latestSteps - previousSteps).coerceAtLeast(0)
         if (stepDelta > 0 && end > start) {
@@ -180,16 +179,17 @@ internal class WearWorkoutTrackingService : Service() {
                 updatedAtMillis = end
             )
             val store = WearLocalStore(applicationContext)
-            try {
+            val persisted = try {
                 val inserted = store.addStepSample(sample)
-                if (inserted || store.hasStepSample(sample.id)) {
-                    WearDataLayerSync.publishStepSample(applicationContext, sample)
-                }
+                inserted || store.hasStepSample(sample.id)
             } finally {
                 store.close()
             }
-            lastEmittedSteps = latestSteps
-            lastStepSampleEndMillis = end
+            if (persisted) {
+                WearDataLayerSync.publishStepSample(applicationContext, sample)
+                lastEmittedSteps = latestSteps
+                lastStepSampleEndMillis = end
+            }
         }
 
         workoutStore.getCurrentRecord(latestSteps, latestDistance, latestCalories)?.let {

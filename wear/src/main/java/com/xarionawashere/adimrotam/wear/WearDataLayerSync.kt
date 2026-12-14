@@ -43,8 +43,9 @@ internal object WearDataLayerSync {
 
     fun publishStepSample(context: Context, sample: StepSampleWindow) {
         if (!sample.isValid() || sample.deviceSource != DeviceSource.WATCH) return
-        withStore(context, "queue watch step sample") { _, store ->
+        withStore(context, "queue watch step sample") { app, store ->
             store.enqueueSyncItem(sample.id, KIND_STEP, sample.toPayload().toString())
+            WearDeviceStatusReporter.publish(app, store)
         }
     }
 
