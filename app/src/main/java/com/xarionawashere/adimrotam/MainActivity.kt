@@ -164,9 +164,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (::store.isInitialized) {
-            PhoneDataLayerSync.publishLocalState(applicationContext)
-            // Catch up watch intervals that were retained locally after a missed or failed transfer.
+            // Prioritize watch catch-up before queueing the phone's potentially large local replay.
             PhoneDataLayerSync.requestWatchReplay(applicationContext)
+            PhoneDataLayerSync.publishLocalState(applicationContext)
         }
     }
 
