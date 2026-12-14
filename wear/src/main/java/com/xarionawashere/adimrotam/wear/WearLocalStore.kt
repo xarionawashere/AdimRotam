@@ -205,6 +205,12 @@ internal class WearLocalStore(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_outbox_retry ON sync_outbox(last_attempt_at, created_at)")
     }
 
+    fun hasStepSample(id: String): Boolean =
+        readableDatabase.query(
+            "step_samples", arrayOf("id"), "id = ?", arrayOf(id),
+            null, null, null, "1"
+        ).use { it.moveToFirst() }
+
     /** Inserts once and applies only the incremental difference of the merged phone/watch intervals. */
     fun addStepSample(sample: StepSampleWindow): Boolean {
         if (!sample.isValid() || sample.stepCount <= 0 ||

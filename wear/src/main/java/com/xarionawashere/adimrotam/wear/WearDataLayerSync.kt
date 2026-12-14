@@ -100,17 +100,28 @@ internal object WearDataLayerSync {
      * Flushes a bounded batch on the same serial executor as normal sends. WorkManager calls this
      * so a process death does not erase the retry schedule; false means the durable queue remains.
      */
-    fun flushPendingFromWorker(context: Context): Boolean {
+    /**
+     * Flushes one bounded batch on the serialized sender executor. Null means the queue is empty;
+     * a non-null value is the delay until another persistent attempt should be scheduled.
+     */
+    fun flushPendingFromWorker(context: Context): Long? {
         val app = context.applicationContext
-        val completion = CompletableFuture<Boolean>()
+        val completion = CompletableFuture<Long?>()
         executor.execute {
             val store = WearLocalStore(app)
             try {
                 drainOutbox(app, store)
-                completion.complete(store.pendingSyncCount() == 0)
+                val now = System.currentTimeMillis()
+                val nextDelay = store.getPendingSyncItems(OUTBOX_BATCH_SIZE)
+                    .minOfOrNull {
+                        WearSyncDeliveryPolicy.remainingDelayMillis(
+                            it.attemptCount, it.lastAttemptAtMillis, now
+                        )
+                    }
+                completion.complete(nextDelay?.coerceAtLeast(1_000L))
             } catch (error: Exception) {
                 Log.w(TAG, "Persistent outbox worker could not flush the queue.", error)
-                completion.complete(false)
+                completion.complete(NORMAL_RETRY_MILLIS)
             } finally {
                 store.close()
             }
@@ -119,10 +130,10 @@ internal object WearDataLayerSync {
             completion.get(3L, TimeUnit.MINUTES)
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
-            false
+            NORMAL_RETRY_MILLIS
         } catch (error: Exception) {
             Log.w(TAG, "Persistent outbox worker timed out; queued records are retained.", error)
-            false
+            NORMAL_RETRY_MILLIS
         }
     }
 

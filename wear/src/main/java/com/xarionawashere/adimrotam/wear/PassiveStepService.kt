@@ -32,7 +32,8 @@ internal class PassiveStepService : PassiveListenerService() {
                             stepCount = count,
                             watchOnBody = null
                         )
-                        if (store.addStepSample(sample)) committedSamples += sample
+                        val inserted = store.addStepSample(sample)
+                        if (inserted || store.hasStepSample(sample.id)) committedSamples += sample
                     }
                 }.onFailure { Log.w(TAG, "Ignoring malformed Health Services step interval.", it) }
             }

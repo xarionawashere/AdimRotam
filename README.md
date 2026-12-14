@@ -89,9 +89,11 @@ Proje üç Gradle modülüne ayrılmıştır:
 **Telefon-saat senkronizasyonu**
 
 1. Telefon ve saat adım örneklerini kendi yerel kayıtlarında tutar.
-2. Örnek aralıkları ve günlük hedef, Wearable Data Layer aracılığıyla paylaşılır. Aynı örneğin tekrarlı teslimini önlemek için sabit örnek kimlikleri kullanılır.
+2. Örnek aralıkları ve günlük hedef, Wearable Data Layer aracılığıyla paylaşılır. Aynı örneğin tekrarlı teslimini önlemek için sabit örnek kimlikleri kullanılır. Saatten çıkan örnek/hedef/tamamlanan yürüyüş kaydı önce saat SQLite veritabanındaki `sync_outbox` tablosuna yazılır; telefon kaydı yerel veritabanına ekledikten veya aynı kimliğin zaten mevcut olduğunu doğruladıktan sonra `/adimrotam/ack` mesajıyla alındı bildirir. Bu ACK gelmeden kuyruk öğesi silinmez.
 3. Çakışan aralıklar ortak `StepSampleMerger` kuralıyla birleştirilir. Bilekte olduğu doğrulanmış saat örneği öncelik kazanır; on-body bilgisi bilinmiyorsa çakışmada telefon örneği tercih edilir. Kısmi aralık hesaplaması zamana eşit dağıtım varsayımıdır ve tahmin içerir.
-4. Telefonun saat durumu ekranı saat tarafından yayınlanan son anlık durum raporunu okur. PING/PONG, uygulama mesajının gidiş-dönüş yanıt süresini ölçer; Bluetooth sinyal gücü veya fiziksel aktarım türünü ölçmez.
+4. Saat kuyruğu gönderimi tek bir seri gönderici üzerinden yürütür; her DataItem için işlem sonucu beklenir, aktarım revizyonu değişir ve ACK gelmeyen kayıtlar 5 sn–5 dk aralığında tekrar denenir. WorkManager denemeyi süreç yeniden başlatmalarına ve yeniden başlatılan saate taşır; bağlantı geri geldiğinde retained kayıtlar yeniden oynatılır. Telefon tarafındaki hedef değişiklikleri mevcut Data Layer yoluyla saate aktarılır; son yazan zaman damgası ve kaynak çakışmaları ortak `SharedSettings` kuralıyla çözülür.
+
+4. Telefonun saat durumu ekranı saat tarafından yayınlanan son anlık durum raporunu okur. PING/PONG, uygulama mesajının gidiş-dönüş yanıt süresini ölçer; Bluetooth sinyal gücü veya fiziksel aktarım türünü ölçmez. CI teslimatın gerçek cihazlarda gerçekleştiğini kanıtlayamaz; telefon-saat uçtan uca testi ayrıca gereklidir.
 
 Health Services bu uygulama yolunda on-body bilgisini sağlamadığından, bilekte olma durumu çoğunlukla **bilinmiyor** kalır. Arayüz mevcut olmayan değerleri kesin bilgi gibi göstermemelidir.
 
@@ -152,7 +154,7 @@ Aynı keystore hem telefon hem Wear OS APK'sını imzalar. Anahtar gizli tutulma
 
 APK'lar Actions çalıştırmasının **Artifacts** bölümünde 14 gün saklanır. Bunlar test/debug paketleridir; yayınlanmaya hazır release paketleri değildir. Saat APK'sı uyumlu Wear OS cihazına kurulmalıdır.
 
-Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkları ve gün değişimi, güvenli aynı-gün saat örneği geriye doldurma politikası, GPS sıçrama filtresi, rota/tempo/irtifa analizi, nabız bölgesi doğrulaması, saat öncelikli telefon-saat örnek birleştirmesi, oturum sınırını kesen adım aralıklarının çıkarılması, gecikmiş GPS noktalarının reddi, paylaşılan yürüyüş özeti doğrulaması ve yerel yedek dosyası boyut sınırını kapsar. GPX XML ayrıştırması Android platform parser'ına bağlıdır; farklı sağlayıcılardan dosyalar gerçek cihaz kontrol listesinde ayrıca sınanmalıdır. CI gerçek donanım davranışını doğrulayamaz.
+Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkları ve gün değişimi, güvenli aynı-gün saat örneği geriye doldurma politikası, GPS sıçrama filtresi, rota/tempo/irtifa analizi, nabız bölgesi doğrulaması, saat öncelikli telefon-saat örnek birleştirmesi, oturum sınırını kesen adım aralıklarının çıkarılması, gecikmiş GPS noktalarının reddi, paylaşılan yürüyüş özeti doğrulaması, Wear outbox yeniden-deneme zamanlaması ve yerel yedek dosyası boyut sınırını kapsar. GPX XML ayrıştırması Android platform parser'ına bağlıdır; farklı sağlayıcılardan dosyalar gerçek cihaz kontrol listesinde ayrıca sınanmalıdır. CI gerçek donanım davranışını doğrulayamaz.
 
 ## Bilinen sınırlar ve sonraki işler
 
