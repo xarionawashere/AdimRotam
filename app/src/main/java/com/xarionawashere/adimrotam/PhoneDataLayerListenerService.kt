@@ -51,13 +51,13 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
                     updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT)
                 )
                 val store = LocalFitnessStore(applicationContext)
-                val inserted = try {
+                val (normalized, inserted) = try {
                     val normalized = store.normalizeIncomingStepSample(sample)
-                    normalized != null && store.addStepSample(normalized)
+                    normalized to (normalized != null && store.addStepSample(normalized))
                 } finally {
                     store.close()
                 }
-                PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
+                if (normalized != null) PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
                 if (inserted) notifyPhoneDataChanged()
             }
             path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
@@ -71,9 +71,6 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
                 val changed = try { store.applySyncedDailyGoal(settings) } finally { store.close() }
                 PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
                 if (changed) notifyPhoneDataChanged()
-            }
-            path == SyncPaths.WATCH_STATUS -> {
-                PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
             }
         }
     }
