@@ -254,8 +254,12 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         eventTimeMillis: Long
     ) {
         if (delta <= 0) return
-        val now = maxOf(System.currentTimeMillis(), lastStepSampleEndMillis + 1L)
-        val start = lastStepSampleEndMillis.takeIf { it > 0L && it < now } ?: (now - 1L)
+        // Prefer the sensor's observed interval for cross-device overlap resolution. Only
+        // advance the end by 1 ms when callbacks share/out-of-order a wall-clock timestamp.
+        val now = maxOf(eventTimeMillis, lastStepSampleEndMillis + 1L, 1L)
+        val start = attributionIntervalStartMillis
+            ?.takeIf { it >= 0L && it < now }
+            ?: (now - 1L).coerceAtLeast(0L)
         val sample = StepSampleWindow.fromInterval(
             deviceSource = DeviceSource.PHONE, startTimeMillis = start, endTimeMillis = now,
             stepCount = delta, updatedAtMillis = now
