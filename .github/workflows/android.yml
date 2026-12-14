@@ -86,17 +86,17 @@ jobs:
               print("::add-mask::" + bundle[key])
 
           with open(os.environ["RUNNER_TEMP"] + "/adimrotam-signing-env.sh", "w", encoding="utf-8") as f:
-              f.write("export ADIMROTAM_DEBUG_KEYSTORE_PATH=" + shlex.quote(os.environ["KEYSTORE_PATH"]) + "\\n")
-              f.write("export ADIMROTAM_DEBUG_STORE_PASSWORD=" + shlex.quote(bundle["storePassword"]) + "\\n")
-              f.write("export ADIMROTAM_DEBUG_KEY_ALIAS=" + shlex.quote(bundle["keyAlias"]) + "\\n")
-              f.write("export ADIMROTAM_DEBUG_KEY_PASSWORD=" + shlex.quote(bundle["keyPassword"]) + "\\n")
+              f.write("export ADIMROTAM_DEBUG_KEYSTORE_PATH=" + shlex.quote(os.environ["KEYSTORE_PATH"]) + "\n")
+              f.write("export ADIMROTAM_DEBUG_STORE_PASSWORD=" + shlex.quote(bundle["storePassword"]) + "\n")
+              f.write("export ADIMROTAM_DEBUG_KEY_ALIAS=" + shlex.quote(bundle["keyAlias"]) + "\n")
+              f.write("export ADIMROTAM_DEBUG_KEY_PASSWORD=" + shlex.quote(bundle["keyPassword"]) + "\n")
 
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-              env_file.write("ADIMROTAM_DEBUG_KEYSTORE_PATH=" + os.environ["KEYSTORE_PATH"] + "\\n")
-              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugKeystorePath=" + os.environ["KEYSTORE_PATH"] + "\\n")
-              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugStorePassword=" + bundle["storePassword"] + "\\n")
-              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugKeyAlias=" + bundle["keyAlias"] + "\\n")
-              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugKeyPassword=" + bundle["keyPassword"] + "\\n")
+              env_file.write("ADIMROTAM_DEBUG_KEYSTORE_PATH=" + os.environ["KEYSTORE_PATH"] + "\n")
+              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugKeystorePath=" + os.environ["KEYSTORE_PATH"] + "\n")
+              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugStorePassword=" + bundle["storePassword"] + "\n")
+              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugKeyAlias=" + bundle["keyAlias"] + "\n")
+              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugKeyPassword=" + bundle["keyPassword"] + "\n")
           PY
           source "$RUNNER_TEMP/adimrotam-signing-env.sh"
           chmod 600 "$KEYSTORE_PATH"
