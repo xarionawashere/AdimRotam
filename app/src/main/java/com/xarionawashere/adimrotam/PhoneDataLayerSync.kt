@@ -24,6 +24,7 @@ internal object PhoneDataLayerSync {
         Thread(task, "AdimRotam-DataLayer").apply { isDaemon = true }
     }
     private val replayedLocalState = AtomicBoolean(false)
+    private val watchReplayRequestInFlight = AtomicBoolean(false)
     private val retryDelaysMillis = longArrayOf(1_000L, 5_000L, 15_000L, 30_000L)
 
     fun publishStepSample(context: Context, sample: StepSampleWindow) {
@@ -41,37 +42,62 @@ internal object PhoneDataLayerSync {
      * for missed updates or a previous temporary Data Layer failure.
      */
     fun requestWatchReplay(context: Context) {
-        val appContext = context.applicationContext
-        executor.execute {
-            val nodes = runCatching {
+        if (!watchReplayRequestInFlight.compareAndSet(false, true)) return
+        executor.execute { requestWatchReplayAttempt(context.applicationContext, 0) }
+    }
+
+    private fun requestWatchReplayAttempt(context: Context, attempt: Int) {
+        val nodes = runCatching {
+            Tasks.await(
+                Wearable.getNodeClient(context).connectedNodes,
+                TASK_TIMEOUT_SECONDS,
+                TimeUnit.SECONDS
+            )
+        }.getOrElse { error ->
+            scheduleWatchReplayRetry(context, attempt, error)
+            return
+        }
+
+        if (nodes.isEmpty()) {
+            scheduleWatchReplayRetry(context, attempt, IllegalStateException("Saat henüz bağlı değil."))
+            return
+        }
+
+        val payload = System.currentTimeMillis().toString().toByteArray(Charsets.UTF_8)
+        var sendFailure: Throwable? = null
+        nodes.forEach { node ->
+            runCatching {
                 Tasks.await(
-                    Wearable.getNodeClient(appContext).connectedNodes,
+                    Wearable.getMessageClient(context).sendMessage(node.id, SyncPaths.PING, payload),
                     TASK_TIMEOUT_SECONDS,
                     TimeUnit.SECONDS
                 )
-            }.getOrElse {
-                Log.w(TAG, "Could not find a connected watch to request a sync replay.", it)
-                return@execute
-            }
-
-            if (nodes.isEmpty()) return@execute
-            val payload = System.currentTimeMillis().toString().toByteArray(Charsets.UTF_8)
-            nodes.forEach { node ->
-                runCatching {
-                    Tasks.await(
-                        Wearable.getMessageClient(appContext).sendMessage(node.id, SyncPaths.PING, payload),
-                        TASK_TIMEOUT_SECONDS,
-                        TimeUnit.SECONDS
-                    )
-                }.onFailure {
-                    PhoneWatchStatusRepository.recordSyncError(
-                        appContext,
-                        "Saatten veri yeniden istenemedi: ${it.message ?: "bağlantı hatası"}"
-                    )
-                    Log.w(TAG, "Could not request retained watch samples from ${node.displayName}.", it)
-                }
+            }.onFailure { error ->
+                sendFailure = error
+                Log.w(TAG, "Could not request retained watch samples from ${node.displayName}.", error)
             }
         }
+
+        if (sendFailure == null) {
+            watchReplayRequestInFlight.set(false)
+        } else {
+            scheduleWatchReplayRetry(context, attempt, sendFailure!!)
+        }
+    }
+
+    private fun scheduleWatchReplayRetry(context: Context, attempt: Int, error: Throwable) {
+        if (attempt >= retryDelaysMillis.size) {
+            watchReplayRequestInFlight.set(false)
+            PhoneWatchStatusRepository.recordSyncError(
+                context,
+                "Saatten veri yeniden istenemedi: ${error.message ?: "yeniden deneme sınırına ulaşıldı"}"
+            )
+            Log.w(TAG, "Could not request retained watch samples after retries.", error)
+            return
+        }
+        executor.schedule({
+            requestWatchReplayAttempt(context.applicationContext, attempt + 1)
+        }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
     }
 
     fun publishLocalState(context: Context) {
