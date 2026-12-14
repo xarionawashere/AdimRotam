@@ -106,6 +106,35 @@ jobs:
           ORG_GRADLE_PROJECT_adimRotamDebugKeyPassword: ${{ secrets.ADIMROTAM_DEBUG_KEY_PASSWORD }}
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug :wear:assembleDebug
 
+      - name: Verify phone and Wear APK signing identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [[ -z "$APKSIGNER" ]]; then
+            echo "Could not find apksigner under $SDK_ROOT/build-tools." >&2
+            exit 1
+          fi
+          cert_digest() {
+            "$APKSIGNER" verify --print-certs "$1" |
+              awk -F': ' '/certificate SHA-256 digest:/ { gsub(/:/, "", $2); gsub(/[[:space:]]/, "", $2); print toupper($2); exit }'
+          }
+          PHONE_CERT="$(cert_digest app/build/outputs/apk/debug/app-debug.apk)"
+          WEAR_CERT="$(cert_digest wear/build/outputs/apk/debug/wear-debug.apk)"
+          if [[ -z "$PHONE_CERT" || -z "$WEAR_CERT" ]]; then
+            echo "Could not read the signing certificate from both APKs." >&2
+            exit 1
+          fi
+          if [[ "$PHONE_CERT" != "$WEAR_CERT" ]]; then
+            echo "Phone and Wear APKs have different signing certificates; Wear Data Layer sync cannot work across these APKs." >&2
+            echo "Phone SHA-256: $PHONE_CERT" >&2
+            echo "Wear  SHA-256: $WEAR_CERT" >&2
+            exit 1
+          fi
+          echo "ADIMROTAM_APK_CERT_SHA256=$PHONE_CERT" >> "$GITHUB_ENV"
+          echo "Phone and Wear APK signing identities match: $PHONE_CERT"
+
       - name: Upload stable-signing Android APK
         if: env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
         uses: actions/upload-artifact@v7
@@ -160,5 +189,6 @@ jobs:
               echo "- These APKs may not update an existing installation signed by another key."
               echo "- Configure the four ADIMROTAM_DEBUG_* repository secrets for stable signing."
             fi
+            echo "- Phone and Wear APK signing certificate SHA-256: `$ADIMROTAM_APK_CERT_SHA256`"
             echo "- Download APKs from the **Artifacts** section of this workflow run."
           } >> "$GITHUB_STEP_SUMMARY"
