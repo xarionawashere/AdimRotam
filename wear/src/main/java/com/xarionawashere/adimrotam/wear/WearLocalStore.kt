@@ -8,6 +8,7 @@ import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
+import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -100,14 +101,16 @@ internal class WearLocalStore(context: Context) :
 
     fun getTodaySteps(): Int = getStepsForDay(LocalDate.now(ZoneId.systemDefault()).toString())
 
-    /** Watch-originated samples only; used for a walk session so phone samples do not inflate it. */
+    /** Watch-only total for the day, with overlapping Health Services intervals resolved once. */
     fun getTodayWatchRawSteps(): Int {
         val zone = ZoneId.systemDefault()
         val startOfToday = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
-        return getStepSamples(DeviceSource.WATCH, startOfToday)
-            .sumOf { it.stepCount.toLong() }
-            .coerceIn(0L, Int.MAX_VALUE.toLong())
-            .toInt()
+        val endOfRange = maxOf(System.currentTimeMillis(), startOfToday + 1L)
+        return StepSampleMerger.totalForRange(
+            getStepSamples(DeviceSource.WATCH, startOfToday),
+            startOfToday,
+            endOfRange
+        )
     }
 
     fun getStepsForDay(dayKey: String): Int =
