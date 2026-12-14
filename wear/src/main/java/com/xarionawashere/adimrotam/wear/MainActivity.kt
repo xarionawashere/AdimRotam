@@ -359,12 +359,6 @@ class MainActivity : ComponentActivity(),
         }
     }
 
-    override fun onDestroy() {
-        unregisterReceiver(stepsReceiver)
-        if (::store.isInitialized) store.close()
-        super.onDestroy()
-    }
-
     private fun refreshFromStore() {
         if (!::store.isInitialized) return
         todaySteps = store.getTodaySteps()
