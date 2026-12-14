@@ -414,10 +414,22 @@ internal class LocalFitnessStore(context: Context) :
 
     fun getLastStepCounterDay(): String? = preferences.getString(KEY_LAST_RAW_DAY, null)
 
-    fun saveRawStepCounter(rawCounter: Long, dayKey: String) {
+    fun getLastRawStepCounterTimestampMillis(): Long? =
+        if (preferences.contains(KEY_LAST_RAW_STEP_TIMESTAMP)) {
+            preferences.getLong(KEY_LAST_RAW_STEP_TIMESTAMP, 0L).takeIf { it > 0L }
+        } else {
+            null
+        }
+
+    fun saveRawStepCounter(
+        rawCounter: Long,
+        dayKey: String,
+        sampleTimeMillis: Long = System.currentTimeMillis()
+    ) {
         preferences.edit()
             .putLong(KEY_LAST_RAW_STEPS, rawCounter.coerceAtLeast(0L))
             .putString(KEY_LAST_RAW_DAY, dayKey)
+            .putLong(KEY_LAST_RAW_STEP_TIMESTAMP, sampleTimeMillis.coerceAtLeast(0L))
             .apply()
     }
 
@@ -426,6 +438,7 @@ internal class LocalFitnessStore(context: Context) :
         preferences.edit()
             .remove(KEY_LAST_RAW_STEPS)
             .remove(KEY_LAST_RAW_DAY)
+            .remove(KEY_LAST_RAW_STEP_TIMESTAMP)
             .apply()
     }
 
@@ -499,8 +512,19 @@ internal class LocalFitnessStore(context: Context) :
     ) {
         if (!point.latitude.isFinite() || !point.longitude.isFinite()) return
         if (point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0) return
-        writableDatabase.beginTransaction()
+        val db = writableDatabase
+        db.beginTransaction()
         try {
+            // This second check is deliberate: a GPS callback can race with pause/finish.
+            // Never persist a point outside the workout's current active segment.
+            val activeSince = db.rawQuery(
+                "SELECT active_since FROM workouts WHERE id = ? AND status = ? AND is_paused = 0",
+                arrayOf(workoutId.toString(), WorkoutSummary.STATUS_IN_PROGRESS)
+            ).use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+            } ?: return
+            if (point.timestampMillis < activeSince) return
+
             val pointValues = ContentValues().apply {
                 put("workout_id", workoutId)
                 put("timestamp", point.timestampMillis)
@@ -1087,6 +1111,7 @@ internal class LocalFitnessStore(context: Context) :
         private const val KEY_TRACKING_ENABLED = "tracking_enabled"
         private const val KEY_LAST_RAW_STEPS = "last_raw_step_counter"
         private const val KEY_LAST_RAW_DAY = "last_raw_step_day"
+        private const val KEY_LAST_RAW_STEP_TIMESTAMP = "last_raw_step_counter_at"
         private const val KEY_AUTO_WALK = "auto_walk_enabled"
         private const val KEY_VOICE_COACH = "voice_coach_enabled"
         private const val KEY_PROFILE_AGE = "profile_age"
@@ -1098,7 +1123,7 @@ internal class LocalFitnessStore(context: Context) :
         private const val AUTO_WALK_COOLDOWN_MILLIS = 1_800_000L
         const val DEFAULT_DAILY_GOAL = 8_000
         const val MIN_DAILY_GOAL = 1_000
-        const val MAX_DAILY_GOAL = 60_000
+        const val MAX_DAILY_GOAL = 100_000
 
         private const val MAX_BACKUP_JSON_CHARS = 16 * 1024 * 1024
         private const val MAX_BACKUP_TOTAL_ROWS = 200_000
