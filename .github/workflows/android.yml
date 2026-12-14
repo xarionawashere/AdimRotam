@@ -52,6 +52,7 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
+# Signing validation rerun after repository-secret setup.
       - name: Configure stable installable APK signing
         if: github.event_name != 'pull_request'
         shell: bash
