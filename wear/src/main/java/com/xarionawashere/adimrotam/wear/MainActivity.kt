@@ -226,6 +226,8 @@ class MainActivity : ComponentActivity() {
             refreshBattery()
             refreshRemoteSyncTime()
             refreshPhoneConnection()
+            // Recover the last finished summary if the process died between finish and outbox insert.
+            walkStore.getLastCompletedRecord()?.let { store.addWorkoutRecord(it) }
             WearDataLayerSync.publishLocalState(applicationContext)
             WearDeviceStatusReporter.publish(applicationContext, store)
         }
