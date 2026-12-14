@@ -8,6 +8,7 @@ import com.google.android.gms.wearable.DataItem
 import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
+import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
@@ -179,8 +180,30 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
         if (syncId.isBlank()) return
         val nodeId = explicitOriginNodeId?.takeIf { it.isNotBlank() }
             ?: item.uri.host?.takeIf { it.isNotBlank() && it != "local" }
+
+        // Durable ACK first: like Garajım, this survives a lost MessageClient notification.
+        // The watch removes its outbox row and then deletes this ACK DataItem.
+        runCatching {
+            val ackRequest = PutDataMapRequest.create(SyncPaths.ACK + "/" + android.net.Uri.encode(syncId)).apply {
+                dataMap.putString(SyncDataKeys.ID, syncId)
+                dataMap.putString(SyncDataKeys.SYNC_ID, syncId)
+                dataMap.putBoolean("accepted", true)
+                dataMap.putString("message", "Telefon veriyi yerel depolamaya uyguladı.")
+                dataMap.putLong(SyncDataKeys.UPDATED_AT, System.currentTimeMillis())
+                dataMap.putString(SyncDataKeys.ORIGIN_NODE_ID, nodeId.orEmpty())
+            }.asPutDataRequest().setUrgent()
+            Wearable.getDataClient(applicationContext).putDataItem(ackRequest)
+                .addOnSuccessListener { result ->
+                    Log.i(TAG, "DL_ACK_ITEM_PUBLISHED syncId=$syncId uri=${result.uri}")
+                }
+                .addOnFailureListener { error ->
+                    Log.e(TAG, "DL_ACK_ITEM_FAILED syncId=$syncId; message ACK remains as fallback.", error)
+                }
+        }.onFailure { Log.e(TAG, "Could not publish durable ACK for $syncId.", it) }
+
+        // Fast path retained from the existing protocol; duplicate ACKs are idempotent.
         if (nodeId.isNullOrBlank()) {
-            Log.w(TAG, "No sender node ID for ACK (${syncId}); outbox will retry.")
+            Log.w(TAG, "No sender node ID for fast ACK ($syncId); durable ACK was attempted.")
             return
         }
         runCatching {
@@ -188,10 +211,12 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
                 nodeId,
                 SyncPaths.ACK,
                 syncId.toByteArray(StandardCharsets.UTF_8)
-            ).addOnFailureListener {
-                Log.w(TAG, "Phone ACK failed for ${syncId}; watch will replay it.", it)
+            ).addOnSuccessListener {
+                Log.i(TAG, "DL_ACK_MESSAGE_SENT syncId=$syncId node=$nodeId")
+            }.addOnFailureListener {
+                Log.w(TAG, "Fast phone ACK failed for $syncId; durable ACK remains available.", it)
             }
-        }.onFailure { Log.w(TAG, "Could not queue phone ACK for ${syncId}.", it) }
+        }.onFailure { Log.w(TAG, "Could not queue fast phone ACK for $syncId.", it) }
     }
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
