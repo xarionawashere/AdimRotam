@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
 import android.os.BatteryManager
 import android.os.Bundle
@@ -141,7 +142,7 @@ class MainActivity : ComponentActivity() {
             refreshRemoteSyncTime()
             if (intent?.action == WearWorkoutTrackingService.ACTION_ERROR) {
                 Toast.makeText(
-                    this,
+                    this@MainActivity,
                     intent.getStringExtra(WearWorkoutTrackingService.EXTRA_ERROR)
                         ?: "Saat yürüyüşü başlatılamadı.",
                     Toast.LENGTH_LONG

@@ -39,6 +39,13 @@ internal class WearWorkoutTrackingService : Service() {
     private var lastStepSampleEndMillis = 0L
 
     private val updateCallback = object : ExerciseUpdateCallback {
+        override fun onRegistered() = Unit
+
+        override fun onRegistrationFailed(throwable: Throwable) {
+            Log.e(TAG, "Health Services exercise callback registration failed.", throwable)
+            broadcastError(throwable.message ?: "Saat egzersiz bağlantısı kurulamadı.")
+        }
+
         override fun onExerciseUpdateReceived(update: ExerciseUpdate) {
             handleExerciseUpdate(update)
         }
