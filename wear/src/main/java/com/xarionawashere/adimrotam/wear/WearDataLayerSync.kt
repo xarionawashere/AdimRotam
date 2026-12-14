@@ -27,6 +27,9 @@ internal object WearDataLayerSync {
     private const val OUTBOX_BATCH_SIZE = 8
     private const val FORCED_REPLAY_COOLDOWN_MILLIS = 60_000L
     private const val NORMAL_RETRY_MILLIS = 30_000L
+    private object WearSyncCommandPolicy {
+        val retryDelaysMillis = longArrayOf(1_000L, 5_000L, 15_000L, 30_000L)
+    }
 
     private const val KIND_STEP = "step_sample"
     private const val KIND_GOAL = "daily_goal"
@@ -167,34 +170,52 @@ internal object WearDataLayerSync {
         }
     }
 
-    /** Sends an explicit command to the phone-owned live session shown on the watch. */
+    /** Sends a stable, bounded-retry command to the phone-owned live session shown on the watch. */
     fun sendWorkoutCommand(context: Context, sessionId: String, command: String) {
         if (sessionId.isBlank() || command !in setOf("PAUSE", "RESUME", "FINISH")) return
         val app = context.applicationContext
-        executor.execute {
-            runCatching {
-                val nodes = Tasks.await(
-                    Wearable.getNodeClient(app).connectedNodes,
+        val commandId = java.util.UUID.randomUUID().toString()
+        val payload = JSONObject()
+            .put(SyncDataKeys.SESSION_ID, sessionId)
+            .put(SyncDataKeys.COMMAND, command)
+            .put(SyncDataKeys.COMMAND_ID, commandId)
+            .toString().toByteArray(Charsets.UTF_8)
+        executor.execute { sendWorkoutCommandAttempt(app, sessionId, command, commandId, payload, 0) }
+    }
+
+    private fun sendWorkoutCommandAttempt(
+        context: Context,
+        sessionId: String,
+        command: String,
+        commandId: String,
+        payload: ByteArray,
+        attempt: Int
+    ) {
+        runCatching {
+            val nodes = Tasks.await(
+                Wearable.getNodeClient(context).connectedNodes,
+                TASK_TIMEOUT_SECONDS,
+                TimeUnit.SECONDS
+            )
+            check(nodes.isNotEmpty()) { "Telefon bağlı değil." }
+            nodes.forEach { node ->
+                Tasks.await(
+                    Wearable.getMessageClient(context).sendMessage(
+                        node.id, SyncPaths.WORKOUT_COMMAND, payload
+                    ),
                     TASK_TIMEOUT_SECONDS,
                     TimeUnit.SECONDS
                 )
-                check(nodes.isNotEmpty()) { "Telefon bağlı değil." }
-                val payload = JSONObject()
-                    .put(SyncDataKeys.SESSION_ID, sessionId)
-                    .put(SyncDataKeys.COMMAND, command)
-                    .put(SyncDataKeys.COMMAND_ID, java.util.UUID.randomUUID().toString())
-                    .toString().toByteArray(Charsets.UTF_8)
-                nodes.forEach { node ->
-                    Tasks.await(
-                        Wearable.getMessageClient(app).sendMessage(
-                            node.id, SyncPaths.WORKOUT_COMMAND, payload
-                        ),
-                        TASK_TIMEOUT_SECONDS,
-                        TimeUnit.SECONDS
+            }
+        }.onFailure { error ->
+            if (attempt < WearSyncCommandPolicy.retryDelaysMillis.size) {
+                executor.schedule({
+                    sendWorkoutCommandAttempt(
+                        context.applicationContext, sessionId, command, commandId, payload, attempt + 1
                     )
-                }
-            }.onFailure {
-                Log.w(TAG, "Could not send workout command $command for $sessionId.", it)
+                }, WearSyncCommandPolicy.retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
+            } else {
+                Log.w(TAG, "Command $commandId ($command) failed for $sessionId after retries.", error)
             }
         }
     }
