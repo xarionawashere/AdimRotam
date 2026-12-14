@@ -5,6 +5,7 @@ import com.xarionawashere.adimrotam.domain.model.*
 import com.xarionawashere.adimrotam.domain.route.*
 import com.xarionawashere.adimrotam.domain.calculation.*
 import com.xarionawashere.adimrotam.PhoneDataLayerSync
+import com.xarionawashere.adimrotam.StepWidgetProvider
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
