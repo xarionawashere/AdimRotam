@@ -5,6 +5,7 @@ import com.xarionawashere.adimrotam.domain.model.*
 import com.xarionawashere.adimrotam.domain.calculation.*
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
+import com.xarionawashere.adimrotam.shared.sync.WorkoutSessionPolicy
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -28,6 +29,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Process
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import java.util.Locale
@@ -134,18 +136,25 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     override fun onSensorChanged(event: SensorEvent) {
         if (event.values.isEmpty()) return
         val today = store.currentDayKey()
+        // SensorEvent.timestamp is monotonic time since boot. Convert it to wall time so a
+        // delayed callback can be compared with the workout's active segment boundary.
+        val eventTimeMillis = sensorEventWallTimeMillis(event.timestamp)
 
         when (event.sensor.type) {
             Sensor.TYPE_STEP_COUNTER -> {
+                val previousCounterAtMillis = store.getLastRawStepCounterTimestampMillis()
                 val update = calculateStepCounterUpdate(
                     rawCount = event.values[0].toLong(),
                     previousRawCount = store.getLastRawStepCounter(),
                     previousDayKey = store.getLastStepCounterDay(),
                     currentDayKey = today
                 )
-                store.saveRawStepCounter(update.rawCount, today)
+                store.saveRawStepCounter(update.rawCount, today, eventTimeMillis)
                 if (update.delta > 0) {
-                    recordStepDelta(today, update.delta)
+                    // A cumulative delta is attributed to a workout only if its entire observed
+                    // interval begins inside the current active segment. Daily totals are still
+                    // recorded even when this interval crosses the workout boundary.
+                    recordStepDelta(today, update.delta, previousCounterAtMillis, eventTimeMillis)
                 } else if (update.resetBaseline) {
                     broadcastDataChanged()
                 }
@@ -153,10 +162,9 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
 
             Sensor.TYPE_STEP_DETECTOR -> {
                 // The detector emits one event per step and is a fallback only when the
-                // cumulative sensor is unavailable.
-                if (!usingStepCounter) recordStepDelta(today, 1)
+                // cumulative sensor is unavailable. Its single-step timestamp is the interval.
+                if (!usingStepCounter) recordStepDelta(today, 1, eventTimeMillis, eventTimeMillis)
             }
-
         }
     }
 
@@ -165,7 +173,14 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     override fun onLocationChanged(location: Location) {
         if (activeWorkoutId <= 0L) return
         val workout = store.getWorkout(activeWorkoutId) ?: return
-        if (!workout.isInProgress || workout.isPaused) return
+        // Ignore delayed GPS fixes from before start/resume and all fixes delivered while paused.
+        if (!WorkoutSessionPolicy.canAcceptGpsPoint(
+                pointTimeMillis = location.time,
+                activeSinceMillis = workout.activeSinceMillis,
+                isInProgress = workout.isInProgress,
+                isPaused = workout.isPaused
+            )
+        ) return
         if (!location.hasAccuracy() || location.accuracy > MAX_GPS_ACCURACY_METERS) return
         if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
 
@@ -232,7 +247,12 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         super.onDestroy()
     }
 
-    private fun recordStepDelta(dayKey: String, delta: Int) {
+    private fun recordStepDelta(
+        dayKey: String,
+        delta: Int,
+        attributionIntervalStartMillis: Long?,
+        eventTimeMillis: Long
+    ) {
         if (delta <= 0) return
         val now = maxOf(System.currentTimeMillis(), lastStepSampleEndMillis + 1L)
         val start = lastStepSampleEndMillis.takeIf { it > 0L && it < now } ?: (now - 1L)
@@ -242,8 +262,16 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
         )
         lastStepSampleEndMillis = now
         if (store.addStepSample(sample)) PhoneDataLayerSync.publishStepSample(applicationContext, sample)
-        var workout = if (activeWorkoutId > 0L) store.getWorkout(activeWorkoutId) else null
-        if (workout?.isInProgress == true && !workout.isPaused) {
+
+        val workout = if (activeWorkoutId > 0L) store.getWorkout(activeWorkoutId) else null
+        if (workout != null && WorkoutSessionPolicy.canCountStepInterval(
+                intervalStartMillis = attributionIntervalStartMillis,
+                intervalEndMillis = eventTimeMillis,
+                activeSinceMillis = workout.activeSinceMillis,
+                isInProgress = workout.isInProgress,
+                isPaused = workout.isPaused
+            )
+        ) {
             store.addWorkoutSteps(workout.id, delta)
         } else if (workout == null && store.shouldAutoStartWalk(System.currentTimeMillis(), delta)) {
             activeWorkoutId = store.beginWorkout()
@@ -252,9 +280,15 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
             startLocationUpdatesIfPermitted()
             updateForegroundNotification(isWorkout = true)
             speak("Yürüyüş otomatik olarak algılandı.")
-            workout = store.getWorkout(activeWorkoutId)
         }
         broadcastDataChanged()
+    }
+
+    private fun sensorEventWallTimeMillis(eventTimestampNanos: Long): Long {
+        val eventAgeMillis = (
+            SystemClock.elapsedRealtimeNanos() - eventTimestampNanos
+        ).coerceAtLeast(0L) / 1_000_000L
+        return (System.currentTimeMillis() - eventAgeMillis).coerceAtLeast(0L)
     }
 
     private fun maybeAnnounceDistance() {
