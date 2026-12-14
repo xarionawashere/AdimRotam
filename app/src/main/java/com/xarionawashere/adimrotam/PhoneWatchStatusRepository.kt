@@ -19,7 +19,7 @@ internal object PhoneWatchStatusRepository {
     private const val TAG = "AdimRotamWatchStatus"
     private const val PREFS = "adimrotam_watch_status"
     private const val KEY_CONNECTED_SINCE = "connected_since"
-    private const val KEY_LAST_SYNC = "last_successful_sync"
+    private const val KEY_LAST_SYNC = "last_successful_data_sync"
     private const val KEY_LAST_ERROR = "last_error"
     private const val KEY_LAST_ERROR_AT = "last_error_at"
     private const val KEY_PING_MILLIS = "ping_millis"
@@ -157,7 +157,8 @@ internal object PhoneWatchStatusRepository {
             } finally {
                 phoneStore.close()
             }
-            val lastSync = prefs.getLong(KEY_LAST_SYNC, 0L).takeIf { it > 0L } ?: lastActive
+            // A watch status snapshot proves contact, not that step samples or settings were applied.
+            val lastSync = prefs.getLong(KEY_LAST_SYNC, 0L).takeIf { it > 0L }
             val errorAt = prefs.getLong(KEY_LAST_ERROR_AT, 0L)
             val error = prefs.getString(KEY_LAST_ERROR, null)
                 ?.takeIf { it.isNotBlank() && (errorAt == 0L || now - errorAt < TimeUnit.DAYS.toMillis(1)) }
