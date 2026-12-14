@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,6 +15,7 @@ import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
 import com.xarionawashere.adimrotam.data.repository.FitnessRepository
 import com.xarionawashere.adimrotam.domain.model.WorkoutTrackPoint
 import com.xarionawashere.adimrotam.ui.navigation.AdimRotamApp
+import com.google.android.gms.wearable.Wearable
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
@@ -20,8 +23,33 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var store: FitnessRepository
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val syncMonitorHandler = Handler(Looper.getMainLooper())
+    @Volatile private var syncMonitorActive = false
+    private var previouslyConnectedToWatch: Boolean? = null
     private var pendingAction: String? = null
     private var notificationPermissionPrompted = false
+
+    /** Mirrors Garajim: while the phone app is foregrounded, detect watch reconnection and request catch-up. */
+    private val watchConnectionPoller = object : Runnable {
+        override fun run() {
+            if (!syncMonitorActive || !::store.isInitialized) return
+            runCatching {
+                Wearable.getNodeClient(applicationContext).connectedNodes.addOnCompleteListener { task ->
+                    if (!syncMonitorActive) return@addOnCompleteListener
+                    if (task.isSuccessful) {
+                        val connected = !task.result.isNullOrEmpty()
+                        if (connected && previouslyConnectedToWatch == false) {
+                            PhoneDataLayerSync.requestWatchReplay(applicationContext)
+                        }
+                        previouslyConnectedToWatch = connected
+                    }
+                    if (syncMonitorActive) syncMonitorHandler.postDelayed(this, 15_000L)
+                }
+            }.onFailure {
+                if (syncMonitorActive) syncMonitorHandler.postDelayed(this, 15_000L)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -167,7 +195,16 @@ class MainActivity : ComponentActivity() {
             // Prioritize watch catch-up before queueing the phone's potentially large local replay.
             PhoneDataLayerSync.requestWatchReplay(applicationContext)
             PhoneDataLayerSync.publishLocalState(applicationContext)
+            syncMonitorActive = true
+            syncMonitorHandler.removeCallbacks(watchConnectionPoller)
+            syncMonitorHandler.post(watchConnectionPoller)
         }
+    }
+
+    override fun onPause() {
+        syncMonitorActive = false
+        syncMonitorHandler.removeCallbacks(watchConnectionPoller)
+        super.onPause()
     }
 
     private fun performIoTask(
@@ -189,6 +226,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        syncMonitorActive = false
+        syncMonitorHandler.removeCallbacks(watchConnectionPoller)
         ioExecutor.shutdown()
         super.onDestroy()
     }
