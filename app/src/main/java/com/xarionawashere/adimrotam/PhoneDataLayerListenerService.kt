@@ -12,6 +12,7 @@ import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 
@@ -69,6 +70,31 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
                     store.close()
                 }
                 // A duplicate/rejected replay is idempotent, but it is not a newly applied sync.
+                if (inserted) {
+                    PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
+                    notifyPhoneDataChanged()
+                }
+            }
+            path.startsWith(SyncPaths.WORKOUT_PREFIX) -> {
+                val id = data.getString(SyncDataKeys.ID) ?: return
+                val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) ?: return
+                if (source != DeviceSource.WATCH) return
+                val record = SharedWorkoutRecord(
+                    id = id,
+                    source = source,
+                    startedAtMillis = data.getLong(SyncDataKeys.START_TIME),
+                    endedAtMillis = data.getLong(SyncDataKeys.END_TIME),
+                    durationSeconds = data.getLong(SyncDataKeys.DURATION_SECONDS),
+                    distanceMeters = data.getDouble(SyncDataKeys.DISTANCE_METERS),
+                    steps = data.getInt(SyncDataKeys.STEP_COUNT),
+                    calories = data.getInt(SyncDataKeys.CALORIES),
+                    status = data.getString(SyncDataKeys.STATUS) ?: return,
+                    updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT)
+                )
+                if (!record.isValid() || record.status != "COMPLETED") return
+                val store = LocalFitnessStore(applicationContext)
+                val inserted = try { store.addSyncedWorkout(record) } finally { store.close() }
+                // The UUID is unique across devices, so replaying this DataItem cannot duplicate history.
                 if (inserted) {
                     PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
                     notifyPhoneDataChanged()
