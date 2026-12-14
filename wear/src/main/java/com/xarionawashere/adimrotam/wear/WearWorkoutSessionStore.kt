@@ -1,8 +1,11 @@
 package com.xarionawashere.adimrotam.wear
 
 import android.content.Context
+import com.xarionawashere.adimrotam.shared.model.DeviceSource
+import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import java.time.Instant
 import java.time.ZoneId
+import java.util.UUID
 
 internal data class WatchWalkSession(
     val active: Boolean,
@@ -42,6 +45,7 @@ internal class WearWorkoutSessionStore(context: Context) {
             .putLong(KEY_STARTED_AT, now)
             .putLong(KEY_PAUSED_AT, 0L)
             .putLong(KEY_PAUSED_DURATION, 0L)
+            .putString(KEY_SESSION_ID, UUID.randomUUID().toString())
             .putInt(KEY_START_STEPS, currentSteps.coerceAtLeast(0))
             .putInt(KEY_SEGMENT_START_STEPS, currentSteps.coerceAtLeast(0))
             .putInt(KEY_ACCUMULATED_STEPS, 0)
@@ -99,6 +103,8 @@ internal class WearWorkoutSessionStore(context: Context) {
             .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         val duration = elapsedSeconds(now)
         val calories = (summarySteps * CALORIES_PER_STEP).toInt().coerceAtLeast(0)
+        val completedSessionId = prefs.getString(KEY_SESSION_ID, null)
+            ?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val zone = ZoneId.systemDefault()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toString()
         val storedDay = prefs.getString(KEY_ACTIVE_DAY, null)
@@ -111,10 +117,34 @@ internal class WearWorkoutSessionStore(context: Context) {
             .putInt(KEY_ACCUMULATED_STEPS, summarySteps)
             .putLong(KEY_LAST_DURATION, duration)
             .putInt(KEY_LAST_CALORIES, calories)
+            .putString(KEY_LAST_COMPLETED_SESSION_ID, completedSessionId)
+            .putLong(KEY_LAST_STARTED_AT, state.startedAtMillis)
+            .putLong(KEY_LAST_ENDED_AT, now)
+            .putLong(KEY_LAST_UPDATED_AT, now)
             .putString(KEY_ACTIVE_DAY, today)
             .putLong(KEY_ACTIVE_DAY_SECONDS, completedToday + duration)
             .apply()
         return read()
+    }
+
+    /** The latest finished session is retained so the caller can enqueue a durable local copy. */
+    fun getLastCompletedRecord(): SharedWorkoutRecord? {
+        val id = prefs.getString(KEY_LAST_COMPLETED_SESSION_ID, null)?.takeIf { it.isNotBlank() }
+            ?: return null
+        val record = SharedWorkoutRecord(
+            id = id,
+            source = DeviceSource.WATCH,
+            startedAtMillis = prefs.getLong(KEY_LAST_STARTED_AT, 0L),
+            endedAtMillis = prefs.getLong(KEY_LAST_ENDED_AT, 0L).takeIf { it > 0L },
+            durationSeconds = prefs.getLong(KEY_LAST_DURATION, 0L),
+            // The watch currently records no GPS route, so it must not invent distance.
+            distanceMeters = 0.0,
+            steps = prefs.getInt(KEY_LAST_STEPS, 0).coerceAtLeast(0),
+            calories = prefs.getInt(KEY_LAST_CALORIES, 0).coerceAtLeast(0),
+            status = "COMPLETED",
+            updatedAtMillis = prefs.getLong(KEY_LAST_UPDATED_AT, 0L)
+        )
+        return record.takeIf { it.isValid() }
     }
 
     companion object {
@@ -129,6 +159,11 @@ internal class WearWorkoutSessionStore(context: Context) {
         private const val KEY_LAST_STEPS = "last_steps"
         private const val KEY_LAST_DURATION = "last_duration_seconds"
         private const val KEY_LAST_CALORIES = "last_calories"
+        private const val KEY_SESSION_ID = "session_id"
+        private const val KEY_LAST_COMPLETED_SESSION_ID = "last_completed_session_id"
+        private const val KEY_LAST_STARTED_AT = "last_started_at"
+        private const val KEY_LAST_ENDED_AT = "last_ended_at"
+        private const val KEY_LAST_UPDATED_AT = "last_updated_at"
         private const val KEY_ACTIVE_DAY = "active_day"
         private const val KEY_ACTIVE_DAY_SECONDS = "active_day_seconds"
         private const val CALORIES_PER_STEP = 0.04
