@@ -183,7 +183,15 @@ class MainActivity : ComponentActivity() {
                         refreshFromStore()
                     },
                     onFinishWalk = {
+                        val wasActive = walkStore.read().active
                         walkStore.finish(todayWatchSteps)
+                        if (wasActive) {
+                            walkStore.getLastCompletedRecord()?.let { record ->
+                                // Persist first; reconnect replay can recover even if the phone is absent.
+                                store.addWorkoutRecord(record)
+                                WearDataLayerSync.publishWorkoutRecord(this@MainActivity, record)
+                            }
+                        }
                         refreshFromStore()
                     },
                     onTick = {
