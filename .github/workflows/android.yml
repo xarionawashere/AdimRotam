@@ -151,7 +151,7 @@ jobs:
           echo "Phone and Wear APK signing identities match: $PHONE_CERT"
 
       - name: Upload stable-signing Android APK
-        if: env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
+        if: github.event_name != 'pull_request' && env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: adimrotam-android-apk-${{ github.run_number }}
@@ -169,7 +169,7 @@ jobs:
           retention-days: 14
 
       - name: Upload temporary-signing Android APK (may not update existing installs)
-        if: env.ADIMROTAM_STABLE_DEBUG_SIGNING != 'true'
+        if: github.event_name == 'pull_request' || env.ADIMROTAM_STABLE_DEBUG_SIGNING != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: adimrotam-android-apk-temporary-signing-${{ github.run_number }}
