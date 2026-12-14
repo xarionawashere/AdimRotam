@@ -113,7 +113,7 @@ Health Services bu uygulama yolunda on-body bilgisini sağlamadığından, bilek
 | Wear OS | Android min API 30, target API 36; Health Services destekleyen saat gerekir |
 | Java | JDK 17 |
 | Android SDK | API 36 ve Build Tools 36.0.0 |
-| Uygulama sürümü | `0.2.0` (`versionCode` 2) |
+| Uygulama sürümü | `0.2.1` (`versionCode` 3) |
 
 Depoyu klonladıktan ve Android SDK/JDK ortamını hazırladıktan sonra proje kökünde şu komutu çalıştır:
 
@@ -130,12 +130,27 @@ Başlıca kaynak dizinleri:
 
 ## Test ve APK çıktıları
 
-GitHub Actions iş akışı, pull request ve ilgili dal güncellemelerinde birim testlerini çalıştırır, Android lint kontrolü yapar ve hem telefon hem Wear OS debug APK'sını derler. Ayrıca telefon ve saat manifestlerinde internet izni olmadığını doğrular.
+GitHub Actions iş akışı birim testlerini, Android lint kontrolünü ve telefon/Wear OS debug APK derlemelerini çalıştırır. Ayrıca telefon ve saat manifestlerinde internet izni olmadığını doğrular.
 
-- Telefon debug APK: `app/build/outputs/apk/debug/app-debug.apk`
-- Wear OS debug APK: `wear/build/outputs/apk/debug/wear-debug.apk`
+### APK'yı mevcut uygulamanın üzerine yükleyebilmek
 
-Actions çalıştırmasının **Artifacts** bölümünde bu dosyalar ayrı paketler olarak sunulur ve iş akışı yapılandırmasına göre 14 gün saklanır. Bunlar test amaçlı debug APK'lardır; yayınlanmaya hazır, release-imzalı paket değildir. Saat APK'sı uyumlu Wear OS cihazına kurulmalıdır.
+Android, aynı paket adına sahip bir uygulamanın üzerine güncelleme kurarken aynı imza sertifikasını ister. Önceki CI akışı her çalıştırmada otomatik oluşturulan debug anahtarını kullandığı için ardışık APK'lar farklı imzalarla çıkabiliyordu. Bu durumda Android mevcut paketle çakışma hatası verir.
+
+CI'da kalıcı imza kullanmak için GitHub deposunun **Settings → Secrets and variables → Actions** bölümünde şu dört repository secret tanımlanmalıdır:
+
+- `ADIMROTAM_DEBUG_KEYSTORE_BASE64`: kalıcı Android keystore dosyasının Base64 içeriği.
+- `ADIMROTAM_DEBUG_STORE_PASSWORD`: keystore parolası.
+- `ADIMROTAM_DEBUG_KEY_ALIAS`: anahtar alias'ı.
+- `ADIMROTAM_DEBUG_KEY_PASSWORD`: anahtar parolası.
+
+Aynı keystore hem telefon hem Wear OS APK'sını imzalar. Anahtar gizli tutulmalı ve yedeklenmelidir. Secret'lar tanımlı değilse CI yine test/lint/derleme yapar; APK'lar `temporary-signing` adıyla yüklenir ve mevcut kurulumu güncelleyemeyebilir.
+
+**Önemli geçiş sınırı:** Mevcut telefondaki uygulama, artık elimizde olmayan önceki bir CI anahtarıyla imzalandıysa yeni bir anahtar onu güncelleyemez. Mevcut kurulumu imzalayan orijinal keystore bulunursa aynı anahtarla devam edilebilir. Bulunamıyorsa Android'in imza doğrulaması nedeniyle bir defaya mahsus kaldırıp yeniden kurmak gerekir. Kaldırmadan önce veri kaybını önlemek için uygulamanın yerel JSON yedeğini dışa aktarın. Bu geçişten sonra kalıcı keystore ile üretilen APK'lar aynı imzayla güncellenebilir.
+
+- Telefon APK çıktısı: `app/build/outputs/apk/debug/app-debug.apk`
+- Wear OS APK çıktısı: `wear/build/outputs/apk/debug/wear-debug.apk`
+
+APK'lar Actions çalıştırmasının **Artifacts** bölümünde 14 gün saklanır. Bunlar test/debug paketleridir; yayınlanmaya hazır release paketleri değildir. Saat APK'sı uyumlu Wear OS cihazına kurulmalıdır.
 
 Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkları ve gün değişimi, güvenli aynı-gün saat örneği geriye doldurma politikası, GPS sıçrama filtresi, rota/tempo/irtifa analizi, nabız bölgesi doğrulaması, telefon-saat adım örneği birleştirme mantığı ve yerel yedek dosyası boyut sınırını kapsar. GPX XML ayrıştırması Android platform parser'ına bağlıdır; farklı sağlayıcılardan dosyalar gerçek cihaz kontrol listesinde ayrıca sınanmalıdır. CI gerçek donanım davranışını doğrulayamaz.
 

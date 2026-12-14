@@ -4,6 +4,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val stableDebugKeystorePath = providers.gradleProperty("adimRotamDebugKeystorePath").orNull
+val stableDebugStorePassword = providers.gradleProperty("adimRotamDebugStorePassword").orNull
+val stableDebugKeyAlias = providers.gradleProperty("adimRotamDebugKeyAlias").orNull
+val stableDebugKeyPassword = providers.gradleProperty("adimRotamDebugKeyPassword").orNull
+val useStableDebugSigning = listOf(
+    stableDebugKeystorePath,
+    stableDebugStorePassword,
+    stableDebugKeyAlias,
+    stableDebugKeyPassword
+).all { !it.isNullOrBlank() }
+
 android {
     namespace = "com.xarionawashere.adimrotam.wear"
     compileSdk = 36
@@ -12,8 +23,27 @@ android {
         applicationId = "com.xarionawashere.adimrotam"
         minSdk = 30
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
+    }
+    signingConfigs {
+        if (useStableDebugSigning) {
+            create("stableDebug") {
+                storeFile = file(stableDebugKeystorePath!!)
+                storePassword = stableDebugStorePassword!!
+                keyAlias = stableDebugKeyAlias!!
+                keyPassword = stableDebugKeyPassword!!
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            // Keep phone and Wear artifacts on a stable signature when CI signing secrets exist.
+            if (useStableDebugSigning) {
+                signingConfig = signingConfigs.getByName("stableDebug")
+            }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

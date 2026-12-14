@@ -4,6 +4,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val stableDebugKeystorePath = providers.gradleProperty("adimRotamDebugKeystorePath").orNull
+val stableDebugStorePassword = providers.gradleProperty("adimRotamDebugStorePassword").orNull
+val stableDebugKeyAlias = providers.gradleProperty("adimRotamDebugKeyAlias").orNull
+val stableDebugKeyPassword = providers.gradleProperty("adimRotamDebugKeyPassword").orNull
+val useStableDebugSigning = listOf(
+    stableDebugKeystorePath,
+    stableDebugStorePassword,
+    stableDebugKeyAlias,
+    stableDebugKeyPassword
+).all { !it.isNullOrBlank() }
+
 android {
     namespace = "com.xarionawashere.adimrotam"
     compileSdk = 36
@@ -12,12 +23,29 @@ android {
         applicationId = "com.xarionawashere.adimrotam"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (useStableDebugSigning) {
+            create("stableDebug") {
+                storeFile = file(stableDebugKeystorePath!!)
+                storePassword = stableDebugStorePassword!!
+                keyAlias = stableDebugKeyAlias!!
+                keyPassword = stableDebugKeyPassword!!
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // Use one persisted key across CI runs when repository secrets are configured.
+            if (useStableDebugSigning) {
+                signingConfig = signingConfigs.getByName("stableDebug")
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
