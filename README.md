@@ -113,7 +113,7 @@ Health Services bu uygulama yolunda on-body bilgisini sağlamadığından, bilek
 | Wear OS | Android min API 30, target API 36; Health Services destekleyen saat gerekir |
 | Java | JDK 17 |
 | Android SDK | API 36 ve Build Tools 36.0.0 |
-| Uygulama sürümü | `0.2.0` (`versionCode` 2) |
+| Uygulama sürümü | `0.2.1` (`versionCode` 3) |
 
 Depoyu klonladıktan ve Android SDK/JDK ortamını hazırladıktan sonra proje kökünde şu komutu çalıştır:
 
