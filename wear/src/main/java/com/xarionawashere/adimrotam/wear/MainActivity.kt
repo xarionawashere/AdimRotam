@@ -64,13 +64,7 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
-import com.google.android.gms.wearable.DataClient
-import com.google.android.gms.wearable.DataEvent
-import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMap
-import com.google.android.gms.wearable.DataMapItem
-import com.google.android.gms.wearable.MessageClient
-import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
@@ -91,9 +85,7 @@ private val WearAmber = Color(0xFFF2BD4B)
 private val WearRed = Color(0xFFFF6878)
 private val WearMuted = Color(0xFF91A3B9)
 
-class MainActivity : ComponentActivity(),
-    DataClient.OnDataChangedListener,
-    MessageClient.OnMessageReceivedListener {
+class MainActivity : ComponentActivity() {
     private lateinit var store: WearLocalStore
     private lateinit var walkStore: WearWorkoutSessionStore
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -241,8 +233,6 @@ class MainActivity : ComponentActivity(),
         if (!::store.isInitialized) return
         activityResumed = true
 
-        Wearable.getDataClient(this).addListener(this)
-        Wearable.getMessageClient(this).addListener(this)
         mainHandler.removeCallbacks(connectionTicker)
         refreshFromStore()
         refreshBattery()
@@ -257,8 +247,6 @@ class MainActivity : ComponentActivity(),
     override fun onPause() {
         activityResumed = false
         mainHandler.removeCallbacks(connectionTicker)
-        Wearable.getDataClient(this).removeListener(this)
-        Wearable.getMessageClient(this).removeListener(this)
         super.onPause()
     }
 
@@ -267,40 +255,6 @@ class MainActivity : ComponentActivity(),
         runCatching { unregisterReceiver(stepsReceiver) }
         if (::store.isInitialized) store.close()
         super.onDestroy()
-    }
-
-    override fun onDataChanged(events: DataEventBuffer) {
-        try {
-            events.forEach { event ->
-                if (event.type != DataEvent.TYPE_CHANGED) return@forEach
-                val item = event.dataItem ?: return@forEach
-                val path = item.uri?.path ?: return@forEach
-                if (path.startsWith(SyncPaths.DAILY_GOAL_PREFIX)) {
-                    applyPhoneSettings(DataMapItem.fromDataItem(item).dataMap, "live")
-                } else {
-                    refreshFromStore()
-                    refreshRemoteSyncTime()
-                }
-            }
-        } catch (error: Exception) {
-            android.util.Log.e("AdimRotamWearLink", "Could not process Data Layer update.", error)
-        } finally {
-            events.release()
-        }
-    }
-
-    override fun onMessageReceived(event: MessageEvent) {
-        when (event.path) {
-            SyncPaths.PONG -> {
-                getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
-                    .putLong("last_remote_sync", System.currentTimeMillis()).apply()
-                refreshRemoteSyncTime()
-            }
-            SyncPaths.PING -> {
-                refreshFromStore()
-                refreshRemoteSyncTime()
-            }
-        }
     }
 
     private fun replayCurrentPhoneSettings() {
