@@ -8,6 +8,9 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -93,6 +96,9 @@ class MainActivity : ComponentActivity(),
     MessageClient.OnMessageReceivedListener {
     private lateinit var store: WearLocalStore
     private lateinit var walkStore: WearWorkoutSessionStore
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activityResumed = false
+    private var previousConnection: Boolean? = null
 
     private var todaySteps by mutableIntStateOf(0)
     private var todayWatchSteps by mutableIntStateOf(0)
@@ -133,6 +139,14 @@ class MainActivity : ComponentActivity(),
             }
             WearDeviceStatusReporter.publish(this, store)
         }
+
+    private val connectionTicker = object : Runnable {
+        override fun run() {
+            if (!activityResumed) return
+            refreshPhoneConnection()
+            mainHandler.postDelayed(this, CONNECTION_POLL_MILLIS)
+        }
+    }
 
     private val stepsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -225,22 +239,34 @@ class MainActivity : ComponentActivity(),
     override fun onResume() {
         super.onResume()
         if (!::store.isInitialized) return
+        activityResumed = true
 
         Wearable.getDataClient(this).addListener(this)
         Wearable.getMessageClient(this).addListener(this)
+        mainHandler.removeCallbacks(connectionTicker)
         refreshFromStore()
         refreshBattery()
         refreshRemoteSyncTime()
         refreshPhoneConnection()
+        mainHandler.postDelayed(connectionTicker, CONNECTION_POLL_MILLIS)
         replayCurrentPhoneSettings()
         WearDataLayerSync.publishLocalState(applicationContext, force = true)
         WearDeviceStatusReporter.publish(applicationContext, store)
     }
 
     override fun onPause() {
+        activityResumed = false
+        mainHandler.removeCallbacks(connectionTicker)
         Wearable.getDataClient(this).removeListener(this)
         Wearable.getMessageClient(this).removeListener(this)
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(connectionTicker)
+        runCatching { unregisterReceiver(stepsReceiver) }
+        if (::store.isInitialized) store.close()
+        super.onDestroy()
     }
 
     override fun onDataChanged(events: DataEventBuffer) {
@@ -366,16 +392,34 @@ class MainActivity : ComponentActivity(),
         runCatching {
             Wearable.getNodeClient(applicationContext).connectedNodes
                 .addOnSuccessListener { nodes: List<Node> ->
-                    phoneConnected = nodes.isNotEmpty()
+                    val connected = nodes.isNotEmpty()
+                    val wasConnected = previousConnection
+                    phoneConnected = connected
                     phoneNodeName = nodes.firstOrNull()?.displayName
-                    if (phoneConnected && ::store.isInitialized) {
+                    previousConnection = connected
+                    if (connected && wasConnected != true) {
+                        // Garajım-style reconnect recovery: replay durable local state and
+                        // phone settings whenever the phone becomes reachable again.
+                        WearDataLayerSync.publishLocalState(applicationContext, force = true)
+                        if (::store.isInitialized) {
+                            WearDeviceStatusReporter.publish(applicationContext, store)
+                        }
+                        replayCurrentPhoneSettings()
+                    } else if (connected && ::store.isInitialized) {
                         WearDeviceStatusReporter.publish(applicationContext, store)
                     }
                 }
-                .addOnFailureListener {
+                .addOnFailureListener { error ->
                     phoneConnected = false
                     phoneNodeName = null
+                    previousConnection = false
+                    Log.w(TAG, "Could not query connected Wear nodes.", error)
                 }
+        }.onFailure { error ->
+            phoneConnected = false
+            phoneNodeName = null
+            previousConnection = false
+            Log.w(TAG, "Could not start NodeClient request.", error)
         }
     }
 }
@@ -867,3 +911,6 @@ private fun healthStatusLabel(value: String): String = when (value) {
     WearLocalStore.STATUS_REGISTERED -> "Pasif adım takibi hazır"
     else -> "Yerel kayıt etkin"
 }
+
+private const val TAG = "AdimRotamWearLink"
+private const val CONNECTION_POLL_MILLIS = 8_000L
