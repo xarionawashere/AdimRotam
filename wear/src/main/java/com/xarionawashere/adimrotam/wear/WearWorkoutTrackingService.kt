@@ -20,7 +20,6 @@ import androidx.health.services.client.data.ExerciseType
 import androidx.health.services.client.data.ExerciseUpdate
 import androidx.health.services.client.data.Availability
 import androidx.core.app.NotificationCompat
-import com.google.android.gms.tasks.Tasks
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
@@ -41,7 +40,7 @@ internal class WearWorkoutTrackingService : Service() {
 
     private val updateCallback = object : ExerciseUpdateCallback {
         override fun onExerciseUpdateReceived(update: ExerciseUpdate) {
-            worker.execute { handleExerciseUpdate(update) }
+            handleExerciseUpdate(update)
         }
 
         override fun onLapSummaryReceived(lapSummary: androidx.health.services.client.data.ExerciseLapSummary) = Unit
@@ -72,14 +71,14 @@ internal class WearWorkoutTrackingService : Service() {
                     ACTION_START -> startExercise()
                     ACTION_RESTORE -> restoreExercise()
                     ACTION_PAUSE -> {
-                        Tasks.await(exerciseClient.pauseExerciseAsync(), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        exerciseClient.pauseExerciseAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         worker.submit { }.get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         workoutStore.togglePause(latestSteps)
                         lastStepSampleEndMillis = System.currentTimeMillis()
                         broadcastRefresh()
                     }
                     ACTION_RESUME -> {
-                        Tasks.await(exerciseClient.resumeExerciseAsync(), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                        exerciseClient.resumeExerciseAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         worker.submit { }.get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         workoutStore.togglePause(latestSteps)
                         lastStepSampleEndMillis = System.currentTimeMillis()
@@ -104,8 +103,8 @@ internal class WearWorkoutTrackingService : Service() {
     }
 
     private fun startExercise() {
-        Tasks.await(exerciseClient.setUpdateCallback(updateCallback), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        val capabilities = Tasks.await(exerciseClient.getCapabilitiesAsync(), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        exerciseClient.setUpdateCallback(worker, updateCallback)
+        val capabilities = exerciseClient.getCapabilitiesAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         check(ExerciseType.WALKING in capabilities.supportedExerciseTypes) {
             "Bu saat Health Services yürüyüş kaydını desteklemiyor."
         }
@@ -123,7 +122,7 @@ internal class WearWorkoutTrackingService : Service() {
             isGpsEnabled = android.content.pm.PackageManager.PERMISSION_GRANTED ==
                 checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
         )
-        Tasks.await(exerciseClient.startExerciseAsync(config), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        exerciseClient.startExerciseAsync(config).get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
     }
 
     private fun restoreExercise() {
@@ -131,20 +130,18 @@ internal class WearWorkoutTrackingService : Service() {
             stopSelf()
             return
         }
-        Tasks.await(exerciseClient.getCurrentExerciseInfoAsync(), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        exerciseClient.getCurrentExerciseInfoAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         // The current session belongs to this app if the query succeeds. Re-registering the
         // callback makes Health Services resume delivery after process recreation.
-        Tasks.await(exerciseClient.setUpdateCallback(updateCallback), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        exerciseClient.setUpdateCallback(worker, updateCallback)
     }
 
     private fun handleExerciseUpdate(update: ExerciseUpdate) {
         val state = update.exerciseStateInfo.state
-        val stepPoint = update.latestMetrics[DataType.STEPS_TOTAL]
-            ?.lastOrNull() as? CumulativeDataPoint<*>
-        val distancePoint = update.latestMetrics[DataType.DISTANCE_TOTAL]
-            ?.lastOrNull() as? CumulativeDataPoint<*>
-        val caloriePoint = update.latestMetrics[DataType.CALORIES_TOTAL]
-            ?.lastOrNull() as? CumulativeDataPoint<*>
+        val cumulativePoints = update.latestMetrics.cumulativeDataPoints
+        val stepPoint = cumulativePoints.lastOrNull { it.dataType == DataType.STEPS_TOTAL }
+        val distancePoint = cumulativePoints.lastOrNull { it.dataType == DataType.DISTANCE_TOTAL }
+        val caloriePoint = cumulativePoints.lastOrNull { it.dataType == DataType.CALORIES_TOTAL }
 
         stepPoint?.total?.toLong()?.coerceAtLeast(0L)?.let {
             latestSteps = it.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -202,7 +199,7 @@ internal class WearWorkoutTrackingService : Service() {
 
     private fun finishExercise() {
         runCatching {
-            Tasks.await(exerciseClient.endExerciseAsync(), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            exerciseClient.endExerciseAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         }.onFailure { Log.w(TAG, "Health Services did not confirm walk end; saving latest metrics.", it) }
         runCatching { worker.submit { }.get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
             .onFailure { Log.w(TAG, "Final Health Services metrics did not drain before save.", it) }
@@ -257,7 +254,7 @@ internal class WearWorkoutTrackingService : Service() {
     )
 
     override fun onDestroy() {
-        runCatching { exerciseClient.clearUpdateCallback(updateCallback) }
+        runCatching { exerciseClient.clearUpdateCallbackAsync(updateCallback) }
         worker.shutdown()
         commandWorker.shutdown()
         super.onDestroy()
