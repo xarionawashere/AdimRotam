@@ -1,87 +1,80 @@
 package com.xarionawashere.adimrotam.wear
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.health.services.client.HealthServices
 import androidx.health.services.client.data.DataType
 import androidx.health.services.client.data.PassiveListenerConfig
-import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** Installs an OS-managed passive listener and records permission/device capability failures. */
+/**
+ * One serialized owner for Health Services passive registration.
+ * Never report "registered" before Health Services has actually acknowledged registration.
+ */
 internal object WearStepRegistration {
-    private val executor: Executor = Executors.newSingleThreadExecutor { runnable ->
+    private const val TAG = "AdimRotamHealthRegistration"
+    private const val TIMEOUT_SECONDS = 15L
+    private val registrationInFlight = AtomicBoolean(false)
+    private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "AdimRotam-Health-Registration").apply { isDaemon = true }
     }
 
-    /** Non-blocking registration used by the activity and permission callback. */
+    /** Non-blocking entry point used by Activity and permission callback. */
     fun register(context: Context) {
-        val appContext = context.applicationContext
-        try {
-            val client = HealthServices.getClient(appContext).passiveMonitoringClient
-            val capabilityFuture = client.getCapabilitiesAsync()
-            capabilityFuture.addListener({
-                val capabilities = try {
-                    capabilityFuture.get()
-                } catch (failure: Exception) {
-                    updateStatus(appContext, permissionOrError(failure))
-                    return@addListener
-                }
-
-                if (DataType.STEPS !in capabilities.supportedDataTypesPassiveMonitoring) {
-                    updateStatus(appContext, WearLocalStore.STATUS_UNSUPPORTED)
-                    return@addListener
-                }
-
-                val config = PassiveListenerConfig.builder()
-                    .setDataTypes(setOf(DataType.STEPS))
-                    .build()
-                val registrationFuture = client.setPassiveListenerServiceAsync(
-                    PassiveStepService::class.java,
-                    config
-                )
-                registrationFuture.addListener({
-                    val status = try {
-                        registrationFuture.get()
-                        WearLocalStore.STATUS_REGISTERED
-                    } catch (failure: Exception) {
-                        permissionOrError(failure)
-                    }
-                    updateStatus(appContext, status)
-                }, executor)
-            }, executor)
-        } catch (failure: Exception) {
-            updateStatus(appContext, permissionOrError(failure))
+        val app = context.applicationContext
+        if (!registrationInFlight.compareAndSet(false, true)) return
+        executor.execute {
+            try {
+                registerBlocking(app)
+            } finally {
+                registrationInFlight.set(false)
+            }
         }
     }
 
-    /**
-     * Performs registration on a background thread and waits for Health Services to acknowledge it.
-     * The boot worker uses this entry point so WorkManager can retry transient startup failures.
-     */
+    /** Blocking entry point for WorkManager; waits only on its worker thread. */
     fun registerBlocking(context: Context): String {
-        val appContext = context.applicationContext
+        val app = context.applicationContext
         val status = try {
-            val client = HealthServices.getClient(appContext).passiveMonitoringClient
-            val capabilities = client.getCapabilitiesAsync().get()
-
-            if (DataType.STEPS !in capabilities.supportedDataTypesPassiveMonitoring) {
-                WearLocalStore.STATUS_UNSUPPORTED
+            if (ContextCompat.checkSelfPermission(
+                    app,
+                    Manifest.permission.ACTIVITY_RECOGNITION
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                WearLocalStore.STATUS_NEEDS_PERMISSION
             } else {
-                val config = PassiveListenerConfig.builder()
-                    .setDataTypes(setOf(DataType.STEPS))
-                    .build()
-                client.setPassiveListenerServiceAsync(PassiveStepService::class.java, config).get()
-                WearLocalStore.STATUS_REGISTERED
+                val client = HealthServices.getClient(app).passiveMonitoringClient
+                val capabilities = client.getCapabilitiesAsync().get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                if (DataType.STEPS !in capabilities.supportedDataTypesPassiveMonitoring) {
+                    WearLocalStore.STATUS_UNSUPPORTED
+                } else {
+                    val config = PassiveListenerConfig.builder()
+                        .setDataTypes(setOf(DataType.STEPS))
+                        .build()
+                    client.setPassiveListenerServiceAsync(
+                        PassiveStepService::class.java,
+                        config
+                    ).get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    WearLocalStore.STATUS_REGISTERED
+                }
             }
         } catch (failure: InterruptedException) {
             Thread.currentThread().interrupt()
+            Log.w(TAG, "Health Services registration was interrupted.", failure)
             WearLocalStore.STATUS_ERROR
         } catch (failure: Exception) {
-            permissionOrError(failure)
+            val resolved = permissionOrError(failure)
+            Log.w(TAG, "Health Services passive step registration failed: $resolved", failure)
+            resolved
         }
 
-        updateStatus(appContext, status)
+        updateStatus(app, status)
         return status
     }
 
@@ -95,14 +88,15 @@ internal object WearStepRegistration {
     }
 
     internal fun updateStatus(context: Context, status: String) {
-        val store = WearLocalStore(context)
+        val app = context.applicationContext
+        val store = WearLocalStore(app)
         try {
             store.setHealthStatus(status)
         } finally {
             store.close()
         }
-        context.sendBroadcast(
-            Intent(WearLocalStore.ACTION_STEPS_UPDATED).setPackage(context.packageName)
+        app.sendBroadcast(
+            Intent(WearLocalStore.ACTION_STEPS_UPDATED).setPackage(app.packageName)
         )
     }
 }

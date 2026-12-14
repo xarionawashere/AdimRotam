@@ -2,6 +2,7 @@ package com.xarionawashere.adimrotam.wear
 
 import android.content.Context
 import android.util.Log
+import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
@@ -10,205 +11,264 @@ import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
+import org.json.JSONObject
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
-/** Watch side of Wear Data Layer synchronization. Samples remain in local SQLite if disconnected. */
+/**
+ * Wear-side transport. Domain data is committed to local SQLite first, then a durable outbox
+ * writes DataItems sequentially. Each item stays pending until the phone confirms local application.
+ */
 internal object WearDataLayerSync {
     private const val TAG = "AdimRotamSync"
-    private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
-        Thread(task, "AdimRotam-DataLayer").apply { isDaemon = true }
-    }
-    private val replayedLocalState = AtomicBoolean(false)
-    private val lastForcedReplayAt = AtomicLong(0L)
-    private val retryDelaysMillis = longArrayOf(1_000L, 5_000L, 15_000L, 30_000L)
+    private const val TASK_TIMEOUT_SECONDS = 12L
+    private const val OUTBOX_BATCH_SIZE = 32
     private const val FORCED_REPLAY_COOLDOWN_MILLIS = 60_000L
+    private const val NORMAL_RETRY_MILLIS = 30_000L
+
+    private const val KIND_STEP = "step_sample"
+    private const val KIND_GOAL = "daily_goal"
+    private const val KIND_WORKOUT = "workout"
+
+    private val executor = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "AdimRotam-WearSync").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
+
+    private val initialReplayRequested = AtomicBoolean(false)
+    private val drainScheduled = AtomicBoolean(false)
+    private var lastForcedReplayAtMillis = 0L
+    @Volatile private var cachedLocalNodeId: String? = null
 
     fun publishStepSample(context: Context, sample: StepSampleWindow) {
-        val appContext = context.applicationContext
-        executor.execute {
-            publishStepSampleNow(appContext, sample)
-            runCatching {
-                val store = WearLocalStore(appContext)
-                try { WearDeviceStatusReporter.publish(appContext, store) } finally { store.close() }
-            }.onFailure { Log.w(TAG, "Could not publish the watch health snapshot.", it) }
+        if (!sample.isValid() || sample.deviceSource != DeviceSource.WATCH) return
+        withStore(context, "queue watch step sample") { _, store ->
+            store.enqueueSyncItem(sample.id, KIND_STEP, sample.toPayload().toString())
         }
     }
 
     fun publishSettings(context: Context, settings: SharedSettings) {
-        if (!settings.isValid()) return
-        executor.execute { publishSettingsNow(context.applicationContext, settings) }
+        if (!settings.isValid() || settings.updatedBy != DeviceSource.WATCH) return
+        withStore(context, "queue watch daily goal") { _, store ->
+            store.enqueueSyncItem(settings.syncId(), KIND_GOAL, settings.toPayload().toString())
+        }
     }
 
     fun publishWorkoutRecord(context: Context, record: SharedWorkoutRecord) {
         if (!record.isValid() || record.source != DeviceSource.WATCH ||
             record.status != "COMPLETED" || record.endedAtMillis == null
         ) return
-        executor.execute { publishWorkoutRecordNow(context.applicationContext, record) }
+        withStore(context, "queue completed watch workout") { _, store ->
+            store.addWorkoutRecord(record)
+            store.enqueueSyncItem(record.syncId(), KIND_WORKOUT, record.toPayload().toString())
+        }
     }
 
     fun publishLocalState(context: Context, force: Boolean = false) {
         if (force) {
-            if (!shouldStartForcedReplay()) return
-            replayedLocalState.set(true)
-        } else if (!replayedLocalState.compareAndSet(false, true)) {
+            synchronized(this) {
+                val now = System.currentTimeMillis()
+                if (now - lastForcedReplayAtMillis < FORCED_REPLAY_COOLDOWN_MILLIS) {
+                    withStore(context, "drain existing watch outbox") { _, _ -> }
+                    return
+                }
+                lastForcedReplayAtMillis = now
+            }
+            initialReplayRequested.set(true)
+        } else if (!initialReplayRequested.compareAndSet(false, true)) {
+            withStore(context, "drain existing watch outbox") { _, _ -> }
             return
         }
-        val appContext = context.applicationContext
+
+        withStore(context, "requeue retained watch state") { _, store ->
+            val since = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)
+            store.getStepSamples(DeviceSource.WATCH, since).forEach { sample ->
+                store.enqueueSyncItem(sample.id, KIND_STEP, sample.toPayload().toString())
+            }
+            store.getWorkoutRecords().forEach { record ->
+                store.enqueueSyncItem(record.syncId(), KIND_WORKOUT, record.toPayload().toString())
+            }
+            val settings = store.getSharedSettings()
+            if (settings.isValid() && settings.updatedBy == DeviceSource.WATCH) {
+                store.enqueueSyncItem(settings.syncId(), KIND_GOAL, settings.toPayload().toString())
+            }
+        }
+    }
+
+    fun acknowledgeSyncItem(context: Context, syncId: String) {
+        if (syncId.isBlank()) return
+        withStore(context, "acknowledge phone-applied item") { _, store ->
+            store.acknowledgeSyncItem(syncId)
+        }
+    }
+
+    private fun withStore(
+        context: Context,
+        operation: String,
+        action: (Context, WearLocalStore) -> Unit
+    ) {
+        val app = context.applicationContext
         executor.execute {
-            val store = WearLocalStore(appContext)
+            val store = WearLocalStore(app)
             try {
-                // The receiver ignores exact duplicate IDs, so replaying retained samples is idempotent.
-                val since = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)
-                store.getStepSamples(DeviceSource.WATCH, since).forEach {
-                    publishStepSampleNow(appContext, it)
-                }
-                store.getWorkoutRecords().forEach {
-                    publishWorkoutRecordNow(appContext, it)
-                }
-                publishSettingsNow(appContext, store.getSharedSettings())
+                action(app, store)
+                drainOutbox(app, store)
             } catch (error: Exception) {
-                Log.w(TAG, "Could not replay watch data to the paired phone.", error)
-                replayedLocalState.set(false)
+                Log.w(TAG, "Wear sync operation failed: $operation", error)
+                scheduleDrain(app, NORMAL_RETRY_MILLIS)
             } finally {
                 store.close()
             }
         }
     }
 
-    private fun shouldStartForcedReplay(): Boolean {
-        while (true) {
+    private fun drainOutbox(context: Context, store: WearLocalStore) {
+        val batch = store.getPendingSyncItems(OUTBOX_BATCH_SIZE)
+        if (batch.isEmpty()) return
+        for (item in batch) {
             val now = System.currentTimeMillis()
-            val previous = lastForcedReplayAt.get()
-            if (now - previous < FORCED_REPLAY_COOLDOWN_MILLIS) return false
-            if (lastForcedReplayAt.compareAndSet(previous, now)) return true
+            val waitMillis = WearSyncDeliveryPolicy.remainingDelayMillis(
+                item.attemptCount, item.lastAttemptAtMillis, now
+            )
+            if (waitMillis > 0L) continue
+            try {
+                putPendingItem(context, item)
+                Log.d(TAG, "Sent DataItem for ${item.kind}; waiting for phone ACK (${item.id}).")
+            } catch (error: Exception) {
+                Log.w(TAG, "DataItem send failed; item remains queued (${item.id}).", error)
+            } finally {
+                runCatching { store.markSyncItemAttempted(item.id) }
+                    .onFailure { Log.w(TAG, "Could not persist retry count for ${item.id}.", it) }
+            }
+        }
+
+        if (store.pendingSyncCount() > 0) {
+            val now = System.currentTimeMillis()
+            val nextDelay = store.getPendingSyncItems(OUTBOX_BATCH_SIZE)
+                .minOfOrNull {
+                    WearSyncDeliveryPolicy.remainingDelayMillis(
+                        it.attemptCount, it.lastAttemptAtMillis, now
+                    )
+                } ?: NORMAL_RETRY_MILLIS
+            scheduleDrain(context, nextDelay.coerceAtLeast(1_000L))
         }
     }
 
-    private fun publishStepSampleNow(
-        context: Context,
-        sample: StepSampleWindow,
-        attempt: Int = 0
-    ) {
-        val request = PutDataMapRequest.create(SyncPaths.STEP_SAMPLE_PREFIX + sample.id).apply {
-            dataMap.putString(SyncDataKeys.ID, sample.id)
-            dataMap.putString(SyncDataKeys.SOURCE, sample.deviceSource.wireValue)
-            dataMap.putLong(SyncDataKeys.START_TIME, sample.startTimeMillis)
-            dataMap.putLong(SyncDataKeys.END_TIME, sample.endTimeMillis)
-            dataMap.putInt(SyncDataKeys.STEP_COUNT, sample.stepCount)
-            dataMap.putLong(SyncDataKeys.UPDATED_AT, sample.updatedAtMillis)
-            // Force a DataItem change on replay even if the receiver previously ignored this sample.
-            dataMap.putLong("transfer_revision", System.currentTimeMillis())
-            dataMap.putBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, sample.watchOnBody != null)
-            dataMap.putBoolean(SyncDataKeys.WATCH_ON_BODY, sample.watchOnBody == true)
-        }.asPutDataRequest().setUrgent()
-
-        runCatching {
-            Wearable.getDataClient(context).putDataItem(request)
-                .addOnFailureListener { error -> scheduleStepSampleRetry(context, sample, attempt, error) }
-        }.onFailure { error ->
-            scheduleStepSampleRetry(context, sample, attempt, error)
-        }
-    }
-
-    private fun scheduleStepSampleRetry(
-        context: Context,
-        sample: StepSampleWindow,
-        attempt: Int,
-        error: Throwable
-    ) {
-        if (attempt >= retryDelaysMillis.size) {
-            replayedLocalState.set(false)
-            Log.w(TAG, "Step transfer failed after retries; local interval remains in SQLite.", error)
-            return
-        }
+    private fun scheduleDrain(context: Context, delayMillis: Long) {
+        if (!drainScheduled.compareAndSet(false, true)) return
+        val app = context.applicationContext
         executor.schedule({
-            publishStepSampleNow(context.applicationContext, sample, attempt + 1)
-        }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
+            drainScheduled.set(false)
+            val store = WearLocalStore(app)
+            try {
+                drainOutbox(app, store)
+            } catch (error: Exception) {
+                Log.w(TAG, "Scheduled Wear outbox retry failed.", error)
+                scheduleDrain(app, NORMAL_RETRY_MILLIS)
+            } finally {
+                store.close()
+            }
+        }, delayMillis.coerceAtLeast(1_000L), TimeUnit.MILLISECONDS)
     }
 
-    private fun publishWorkoutRecordNow(
-        context: Context,
-        record: SharedWorkoutRecord,
-        attempt: Int = 0
-    ) {
-        val endedAt = record.endedAtMillis ?: return
-        val request = PutDataMapRequest.create(SyncPaths.WORKOUT_PREFIX + record.id).apply {
-            dataMap.putString(SyncDataKeys.ID, record.id)
-            dataMap.putString(SyncDataKeys.SOURCE, record.source.wireValue)
-            dataMap.putLong(SyncDataKeys.START_TIME, record.startedAtMillis)
-            dataMap.putLong(SyncDataKeys.END_TIME, endedAt)
-            dataMap.putLong(SyncDataKeys.DURATION_SECONDS, record.durationSeconds)
-            dataMap.putDouble(SyncDataKeys.DISTANCE_METERS, record.distanceMeters)
-            dataMap.putInt(SyncDataKeys.STEP_COUNT, record.steps)
-            dataMap.putInt(SyncDataKeys.CALORIES, record.calories)
-            dataMap.putString(SyncDataKeys.STATUS, record.status)
-            dataMap.putLong(SyncDataKeys.UPDATED_AT, record.updatedAtMillis)
-            // Force a new DataItem revision on replay if the first delivery was not processed.
-            dataMap.putLong("transfer_revision", System.currentTimeMillis())
-        }.asPutDataRequest().setUrgent()
-
-        runCatching {
-            Wearable.getDataClient(context).putDataItem(request)
-                .addOnFailureListener { error -> scheduleWorkoutRecordRetry(context, record, attempt, error) }
-        }.onFailure { error ->
-            scheduleWorkoutRecordRetry(context, record, attempt, error)
+    private fun putPendingItem(context: Context, item: PendingSyncItem) {
+        val payload = JSONObject(item.payloadJson)
+        val localNodeId = resolveLocalNodeId(context)
+        val request = when (item.kind) {
+            KIND_STEP -> {
+                val path = SyncPaths.STEP_SAMPLE_PREFIX + payload.getString(SyncDataKeys.ID)
+                PutDataMapRequest.create(path).apply {
+                    dataMap.putString(SyncDataKeys.ID, payload.getString(SyncDataKeys.ID))
+                    dataMap.putString(SyncDataKeys.SOURCE, payload.getString(SyncDataKeys.SOURCE))
+                    dataMap.putLong(SyncDataKeys.START_TIME, payload.getLong(SyncDataKeys.START_TIME))
+                    dataMap.putLong(SyncDataKeys.END_TIME, payload.getLong(SyncDataKeys.END_TIME))
+                    dataMap.putInt(SyncDataKeys.STEP_COUNT, payload.getInt(SyncDataKeys.STEP_COUNT))
+                    dataMap.putLong(SyncDataKeys.UPDATED_AT, payload.getLong(SyncDataKeys.UPDATED_AT))
+                    dataMap.putBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN,
+                        payload.optBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, false))
+                    dataMap.putBoolean(SyncDataKeys.WATCH_ON_BODY,
+                        payload.optBoolean(SyncDataKeys.WATCH_ON_BODY, false))
+                    attachEnvelope(item, localNodeId)
+                }.asPutDataRequest().setUrgent()
+            }
+            KIND_GOAL -> {
+                val goalTime = payload.getLong(SyncDataKeys.UPDATED_AT)
+                val source = payload.getString(SyncDataKeys.UPDATED_BY)
+                val path = SyncPaths.DAILY_GOAL_PREFIX + goalTime + "-" + source
+                PutDataMapRequest.create(path).apply {
+                    dataMap.putString(SyncDataKeys.ID, "goal:" + goalTime + ":" + source)
+                    dataMap.putInt(SyncDataKeys.DAILY_GOAL, payload.getInt(SyncDataKeys.DAILY_GOAL))
+                    dataMap.putLong(SyncDataKeys.UPDATED_AT, goalTime)
+                    dataMap.putString(SyncDataKeys.UPDATED_BY, source)
+                    attachEnvelope(item, localNodeId)
+                }.asPutDataRequest().setUrgent()
+            }
+            KIND_WORKOUT -> {
+                val workoutId = payload.getString(SyncDataKeys.ID)
+                val path = SyncPaths.WORKOUT_PREFIX + workoutId
+                PutDataMapRequest.create(path).apply {
+                    dataMap.putString(SyncDataKeys.ID, workoutId)
+                    dataMap.putString(SyncDataKeys.SOURCE, payload.getString(SyncDataKeys.SOURCE))
+                    dataMap.putLong(SyncDataKeys.START_TIME, payload.getLong(SyncDataKeys.START_TIME))
+                    dataMap.putLong(SyncDataKeys.END_TIME, payload.getLong(SyncDataKeys.END_TIME))
+                    dataMap.putLong(SyncDataKeys.DURATION_SECONDS, payload.getLong(SyncDataKeys.DURATION_SECONDS))
+                    dataMap.putDouble(SyncDataKeys.DISTANCE_METERS, payload.getDouble(SyncDataKeys.DISTANCE_METERS))
+                    dataMap.putInt(SyncDataKeys.STEP_COUNT, payload.getInt(SyncDataKeys.STEP_COUNT))
+                    dataMap.putInt(SyncDataKeys.CALORIES, payload.getInt(SyncDataKeys.CALORIES))
+                    dataMap.putString(SyncDataKeys.STATUS, payload.getString(SyncDataKeys.STATUS))
+                    dataMap.putLong(SyncDataKeys.UPDATED_AT, payload.getLong(SyncDataKeys.UPDATED_AT))
+                    attachEnvelope(item, localNodeId)
+                }.asPutDataRequest().setUrgent()
+            }
+            else -> error("Unsupported Wear outbox kind: ${item.kind}")
         }
+        Tasks.await(Wearable.getDataClient(context).putDataItem(request), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
     }
 
-    private fun scheduleWorkoutRecordRetry(
-        context: Context,
-        record: SharedWorkoutRecord,
-        attempt: Int,
-        error: Throwable
-    ) {
-        if (attempt >= retryDelaysMillis.size) {
-            replayedLocalState.set(false)
-            Log.w(TAG, "Workout summary transfer failed; the record remains in the local outbox.", error)
-            return
-        }
-        executor.schedule({
-            publishWorkoutRecordNow(context.applicationContext, record, attempt + 1)
-        }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
+    private fun PutDataMapRequest.attachEnvelope(item: PendingSyncItem, localNodeId: String?) {
+        dataMap.putString(SyncDataKeys.SYNC_ID, item.id)
+        dataMap.putString(SyncDataKeys.ORIGIN_NODE_ID, localNodeId.orEmpty())
+        dataMap.putLong(SyncDataKeys.TRANSFER_REVISION, System.currentTimeMillis())
     }
 
-    private fun publishSettingsNow(
-        context: Context,
-        settings: SharedSettings,
-        attempt: Int = 0
-    ) {
-        if (!settings.isValid()) return
-        val path = SyncPaths.DAILY_GOAL_PREFIX + settings.updatedAtMillis + "-" + settings.updatedBy.wireValue
-        val request = PutDataMapRequest.create(path).apply {
-            dataMap.putInt(SyncDataKeys.DAILY_GOAL, settings.dailyGoal)
-            dataMap.putLong(SyncDataKeys.UPDATED_AT, settings.updatedAtMillis)
-            dataMap.putString(SyncDataKeys.UPDATED_BY, settings.updatedBy.wireValue)
-        }.asPutDataRequest().setUrgent()
-
-        runCatching {
-            Wearable.getDataClient(context).putDataItem(request)
-                .addOnFailureListener { error -> scheduleSettingsRetry(context, settings, attempt, error) }
-        }.onFailure { error ->
-            scheduleSettingsRetry(context, settings, attempt, error)
-        }
+    private fun resolveLocalNodeId(context: Context): String? {
+        cachedLocalNodeId?.let { return it }
+        return runCatching {
+            Tasks.await(Wearable.getNodeClient(context).localNode, TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .id.also { cachedLocalNodeId = it }
+        }.onFailure {
+            Log.w(TAG, "Could not resolve local Wear node ID; receiver will use DataItem URI host.", it)
+        }.getOrNull()
     }
 
-    private fun scheduleSettingsRetry(
-        context: Context,
-        settings: SharedSettings,
-        attempt: Int,
-        error: Throwable
-    ) {
-        if (attempt >= retryDelaysMillis.size) {
-            replayedLocalState.set(false)
-            Log.w(TAG, "Goal transfer failed after retries; local setting remains in SQLite.", error)
-            return
-        }
-        executor.schedule({
-            publishSettingsNow(context.applicationContext, settings, attempt + 1)
-        }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
-    }
+    private fun StepSampleWindow.toPayload(): JSONObject = JSONObject()
+        .put(SyncDataKeys.ID, id)
+        .put(SyncDataKeys.SOURCE, deviceSource.wireValue)
+        .put(SyncDataKeys.START_TIME, startTimeMillis)
+        .put(SyncDataKeys.END_TIME, endTimeMillis)
+        .put(SyncDataKeys.STEP_COUNT, stepCount)
+        .put(SyncDataKeys.UPDATED_AT, updatedAtMillis)
+        .put(SyncDataKeys.WATCH_ON_BODY_KNOWN, watchOnBody != null)
+        .put(SyncDataKeys.WATCH_ON_BODY, watchOnBody == true)
+
+    private fun SharedSettings.toPayload(): JSONObject = JSONObject()
+        .put(SyncDataKeys.DAILY_GOAL, dailyGoal)
+        .put(SyncDataKeys.UPDATED_AT, updatedAtMillis)
+        .put(SyncDataKeys.UPDATED_BY, updatedBy.wireValue)
+
+    private fun SharedSettings.syncId(): String = "goal:$updatedAtMillis:${updatedBy.wireValue}"
+
+    private fun SharedWorkoutRecord.toPayload(): JSONObject = JSONObject()
+        .put(SyncDataKeys.ID, id)
+        .put(SyncDataKeys.SOURCE, source.wireValue)
+        .put(SyncDataKeys.START_TIME, startedAtMillis)
+        .put(SyncDataKeys.END_TIME, endedAtMillis ?: 0L)
+        .put(SyncDataKeys.DURATION_SECONDS, durationSeconds)
+        .put(SyncDataKeys.DISTANCE_METERS, distanceMeters)
+        .put(SyncDataKeys.STEP_COUNT, steps)
+        .put(SyncDataKeys.CALORIES, calories)
+        .put(SyncDataKeys.STATUS, status)
+        .put(SyncDataKeys.UPDATED_AT, updatedAtMillis)
+
+    private fun SharedWorkoutRecord.syncId(): String = "workout:$id"
 }

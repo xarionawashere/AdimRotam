@@ -113,9 +113,8 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
+                // Registration reports its actual result asynchronously; do not claim it succeeded yet.
                 WearStepRegistration.register(this)
-                store.setHealthStatus(WearLocalStore.STATUS_REGISTERED)
-                healthStatus = WearLocalStore.STATUS_REGISTERED
             } else {
                 healthStatus = WearLocalStore.STATUS_NEEDS_PERMISSION
                 store.setHealthStatus(healthStatus)
@@ -228,7 +227,7 @@ class MainActivity : ComponentActivity() {
             refreshPhoneConnection()
             // Recover the last finished summary if the process died between finish and outbox insert.
             walkStore.getLastCompletedRecord()?.let { store.addWorkoutRecord(it) }
-            WearDataLayerSync.publishLocalState(applicationContext)
+            WearDataLayerSync.publishLocalState(applicationContext, force = true)
             WearDeviceStatusReporter.publish(applicationContext, store)
         }
     }

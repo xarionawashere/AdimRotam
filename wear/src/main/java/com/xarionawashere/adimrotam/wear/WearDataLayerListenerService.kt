@@ -14,20 +14,20 @@ import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
+import java.nio.charset.StandardCharsets
 
-/** Applies phone-originated step intervals and goal revisions to the local watch database. */
+/** Receives phone-originated records and explicit control/ACK messages from the phone. */
 internal class WearDataLayerListenerService : WearableListenerService() {
     override fun onDataChanged(dataEvents: DataEventBuffer) {
         try {
             dataEvents.forEach { event ->
                 if (event.type == DataEvent.TYPE_CHANGED) {
-                    // A bad or stale DataItem must not prevent valid later samples from being applied.
                     runCatching { handleChangedItem(event.dataItem) }
-                        .onFailure { Log.w(TAG, "Could not apply one Wear Data Layer item.", it) }
+                        .onFailure { Log.e(TAG, "Could not apply one incoming DataItem.", it) }
                 }
             }
         } catch (error: Exception) {
-            Log.w(TAG, "Could not iterate Wear Data Layer updates.", error)
+            Log.e(TAG, "Could not iterate Wear Data Layer updates.", error)
         } finally {
             dataEvents.release()
         }
@@ -37,86 +37,101 @@ internal class WearDataLayerListenerService : WearableListenerService() {
         val path = item.uri.path ?: return
         val data = DataMapItem.fromDataItem(item).dataMap
         when {
-            path.startsWith(SyncPaths.STEP_SAMPLE_PREFIX) -> {
-                val id = data.getString(SyncDataKeys.ID) ?: return
-                val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) ?: return
-                // Only phone-originated intervals are applied here; the watch owns its own samples.
-                if (source != DeviceSource.PHONE) return
-                val known = data.getBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, false)
-                val sample = StepSampleWindow(
-                    id = id,
-                    deviceSource = source,
-                    startTimeMillis = data.getLong(SyncDataKeys.START_TIME),
-                    endTimeMillis = data.getLong(SyncDataKeys.END_TIME),
-                    stepCount = data.getInt(SyncDataKeys.STEP_COUNT),
-                    watchOnBody = if (known) data.getBoolean(SyncDataKeys.WATCH_ON_BODY, false) else null,
-                    updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT)
-                )
-                val store = WearLocalStore(applicationContext)
-                val inserted = try {
-                    store.addStepSample(sample).also {
-                        if (it) WearDeviceStatusReporter.publish(applicationContext, store)
-                    }
-                } finally { store.close() }
-                if (inserted) {
-                    recordPhoneSync(source)
-                    broadcastRefresh()
-                }
+            path.startsWith(SyncPaths.STEP_SAMPLE_PREFIX) -> handlePhoneSample(data)
+            path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> handlePhoneGoal(data)
+        }
+    }
+
+    private fun handlePhoneSample(data: com.google.android.gms.wearable.DataMap) {
+        val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) ?: return
+        if (source != DeviceSource.PHONE) return
+        val sample = StepSampleWindow(
+            id = data.getString(SyncDataKeys.ID) ?: return,
+            deviceSource = source,
+            startTimeMillis = data.getLong(SyncDataKeys.START_TIME),
+            endTimeMillis = data.getLong(SyncDataKeys.END_TIME),
+            stepCount = data.getInt(SyncDataKeys.STEP_COUNT),
+            watchOnBody = if (data.getBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, false))
+                data.getBoolean(SyncDataKeys.WATCH_ON_BODY, false) else null,
+            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT)
+        )
+        if (!sample.isValid() || sample.stepCount <= 0) return
+
+        val store = WearLocalStore(applicationContext)
+        val inserted = try {
+            store.addStepSample(sample).also {
+                if (it) WearDeviceStatusReporter.publish(applicationContext, store)
             }
-            path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
-                val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
-                if (source != DeviceSource.PHONE) return
-                val settings = SharedSettings(
-                    dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
-                    updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
-                    updatedBy = source
-                )
-                val store = WearLocalStore(applicationContext)
-                val changed = try {
-                    store.applySharedSettings(settings).also {
-                        if (it) WearDeviceStatusReporter.publish(applicationContext, store)
-                    }
-                } finally { store.close() }
-                if (changed) {
-                    recordPhoneSync(source)
-                    broadcastRefresh()
-                }
-            }
+        } finally {
+            store.close()
+        }
+        if (inserted) {
+            recordPhoneSync()
+            broadcastRefresh()
+        }
+    }
+
+    private fun handlePhoneGoal(data: com.google.android.gms.wearable.DataMap) {
+        val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
+        if (source != DeviceSource.PHONE) return
+        val settings = SharedSettings(
+            dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
+            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
+            updatedBy = source
+        )
+        if (!settings.isValid()) return
+
+        val store = WearLocalStore(applicationContext)
+        val (changed, current) = try {
+            store.applySharedSettings(settings) to store.getSharedSettings()
+        } finally {
+            store.close()
+        }
+
+        if (changed) {
+            recordPhoneSync()
+            broadcastRefresh()
+            runCatching {
+                val refreshed = WearLocalStore(applicationContext)
+                try { WearDeviceStatusReporter.publish(applicationContext, refreshed) }
+                finally { refreshed.close() }
+            }.onFailure { Log.w(TAG, "Could not publish updated watch status.", it) }
+        } else if (current.isValid() && current.updatedBy == DeviceSource.WATCH &&
+            current.isNewerThan(settings)
+        ) {
+            // The watch owns a newer offline edit; return it so both devices converge by revision.
+            WearDataLayerSync.publishSettings(applicationContext, current)
         }
     }
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
-        if (messageEvent.path == SyncPaths.PING) {
-            // A phone refresh also retries locally retained watch intervals. The receiver is
-            // idempotent by stable sample ID; this recovers from earlier rejected/missed events.
-            WearDataLayerSync.publishLocalState(applicationContext, force = true)
-            // PING verifies transport reachability; it is not a processed data sync.
-            broadcastRefresh()
-            // A phone refresh is also a request for a new snapshot, not just a latency probe.
-            runCatching {
-                val store = WearLocalStore(applicationContext)
-                try {
-                    WearDeviceStatusReporter.publish(applicationContext, store)
-                } finally {
-                    store.close()
-                }
-            }.onFailure { Log.w(TAG, "Could not refresh the local watch status snapshot.", it) }
+        when (messageEvent.path) {
+            SyncPaths.ACK -> {
+                val syncId = String(messageEvent.data ?: byteArrayOf(), StandardCharsets.UTF_8).trim()
+                if (syncId.isNotEmpty()) WearDataLayerSync.acknowledgeSyncItem(applicationContext, syncId)
+            }
+            SyncPaths.PING -> {
+                // The phone asks for durable replay, not just a connectivity response.
+                WearDataLayerSync.publishLocalState(applicationContext, force = true)
+                runCatching {
+                    val store = WearLocalStore(applicationContext)
+                    try { WearDeviceStatusReporter.publish(applicationContext, store) }
+                    finally { store.close() }
+                }.onFailure { Log.w(TAG, "Could not refresh watch status snapshot.", it) }
 
-            runCatching {
-                Wearable.getMessageClient(applicationContext).sendMessage(
-                    messageEvent.sourceNodeId,
-                    SyncPaths.PONG,
-                    messageEvent.data
-                ).addOnFailureListener {
-                    Log.w(TAG, "Could not send watch ping response.", it)
-                }
-            }.onFailure { Log.w(TAG, "Could not create watch ping response.", it) }
+                runCatching {
+                    Wearable.getMessageClient(applicationContext).sendMessage(
+                        messageEvent.sourceNodeId,
+                        SyncPaths.PONG,
+                        messageEvent.data ?: byteArrayOf()
+                    ).addOnFailureListener { Log.w(TAG, "Could not send PONG to phone.", it) }
+                }.onFailure { Log.w(TAG, "Could not dispatch PONG.", it) }
+            }
         }
         super.onMessageReceived(messageEvent)
     }
 
-    private fun recordPhoneSync(source: DeviceSource) {
-        if (source != DeviceSource.PHONE) return
+    private fun recordPhoneSync() {
         applicationContext.getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
             .putLong("last_remote_sync", System.currentTimeMillis())
             .apply()

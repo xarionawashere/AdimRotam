@@ -11,6 +11,7 @@ object SyncPaths {
     const val WATCH_STATUS = "/adimrotam/watch-status"
     const val PING = "/adimrotam/ping"
     const val PONG = "/adimrotam/pong"
+    const val ACK = "/adimrotam/ack"
 }
 
 object SyncDataKeys {
@@ -28,6 +29,9 @@ object SyncDataKeys {
     const val WATCH_ON_BODY_KNOWN = "watch_on_body_known"
     const val DAILY_GOAL = "daily_goal"
     const val UPDATED_BY = "updated_by"
+    const val SYNC_ID = "sync_id"
+    const val ORIGIN_NODE_ID = "origin_node_id"
+    const val TRANSFER_REVISION = "transfer_revision"
     const val WATCH_STATUS_PUBLISHED_AT = "watch_status_published_at"
     const val WATCH_BATTERY_PERCENT = "watch_battery_percent"
     const val WATCH_IS_CHARGING = "watch_is_charging"

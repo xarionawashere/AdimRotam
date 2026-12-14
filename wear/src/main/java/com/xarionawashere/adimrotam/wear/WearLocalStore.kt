@@ -13,6 +13,14 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+internal data class PendingSyncItem(
+    val id: String,
+    val kind: String,
+    val payloadJson: String,
+    val attemptCount: Int,
+    val lastAttemptAtMillis: Long
+)
+
 /** Watch-owned SQLite store; samples survive phone disconnection and are replayed when connected. */
 internal class WearLocalStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
@@ -49,6 +57,7 @@ internal class WearLocalStore(context: Context) :
         db.execSQL("CREATE INDEX index_step_samples_range ON step_samples(start_time, end_time)")
         db.execSQL("CREATE INDEX index_step_samples_source_time ON step_samples(source, start_time)")
         createWorkoutOutboxTable(db)
+        createSyncOutboxTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -60,6 +69,7 @@ internal class WearLocalStore(context: Context) :
             )
         }
         if (oldVersion < 3) createWorkoutOutboxTable(db)
+        if (oldVersion < 4) createSyncOutboxTable(db)
         if (newVersion > DATABASE_VERSION) {
             throw IllegalStateException("Missing Wear local-store migration from $oldVersion to $newVersion")
         }
@@ -127,6 +137,72 @@ internal class WearLocalStore(context: Context) :
             }
         }
         return result
+    }
+
+    /** Queue an outbound item until the phone explicitly acknowledges application. */
+    fun enqueueSyncItem(id: String, kind: String, payloadJson: String): Boolean {
+        if (id.isBlank() || payloadJson.isBlank() || kind !in SYNC_KINDS) return false
+        val values = ContentValues().apply {
+            put("id", id)
+            put("kind", kind)
+            put("payload_json", payloadJson)
+            put("created_at", System.currentTimeMillis())
+            put("attempt_count", 0)
+            put("last_attempt_at", 0L)
+        }
+        return writableDatabase.insertWithOnConflict(
+            "sync_outbox", null, values, SQLiteDatabase.CONFLICT_IGNORE
+        ) != -1L
+    }
+
+    fun getPendingSyncItems(limit: Int = 50): List<PendingSyncItem> {
+        val result = mutableListOf<PendingSyncItem>()
+        readableDatabase.query(
+            "sync_outbox",
+            arrayOf("id", "kind", "payload_json", "attempt_count", "last_attempt_at"),
+            null, null, null, null, "last_attempt_at ASC, created_at ASC",
+            limit.coerceIn(1, 500).toString()
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += PendingSyncItem(
+                    id = cursor.getString(cursor.getColumnIndexOrThrow("id")),
+                    kind = cursor.getString(cursor.getColumnIndexOrThrow("kind")),
+                    payloadJson = cursor.getString(cursor.getColumnIndexOrThrow("payload_json")),
+                    attemptCount = cursor.getInt(cursor.getColumnIndexOrThrow("attempt_count")),
+                    lastAttemptAtMillis = cursor.getLong(cursor.getColumnIndexOrThrow("last_attempt_at"))
+                )
+            }
+        }
+        return result
+    }
+
+    fun pendingSyncCount(): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM sync_outbox", null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0
+        }
+
+    fun markSyncItemAttempted(id: String, atMillis: Long = System.currentTimeMillis()) {
+        writableDatabase.execSQL(
+            "UPDATE sync_outbox SET attempt_count = attempt_count + 1, last_attempt_at = ? WHERE id = ?",
+            arrayOf(atMillis, id)
+        )
+    }
+
+    fun acknowledgeSyncItem(id: String): Boolean =
+        writableDatabase.delete("sync_outbox", "id = ?", arrayOf(id)) > 0
+
+    private fun createSyncOutboxTable(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS sync_outbox (
+                id TEXT PRIMARY KEY NOT NULL,
+                kind TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                last_attempt_at INTEGER NOT NULL DEFAULT 0
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_outbox_retry ON sync_outbox(last_attempt_at, created_at)")
     }
 
     /** Inserts once and applies only the incremental difference of the merged phone/watch intervals. */
@@ -312,7 +388,8 @@ internal class WearLocalStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "adimrotam_wear.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
+        private val SYNC_KINDS = setOf("step_sample", "daily_goal", "workout")
         private const val KEY_DAILY_GOAL = "daily_goal"
         private const val KEY_HEALTH_STATUS = "health_status"
         private const val MAX_STEP_SAMPLE_DURATION_MILLIS = 24L * 60L * 60L * 1000L

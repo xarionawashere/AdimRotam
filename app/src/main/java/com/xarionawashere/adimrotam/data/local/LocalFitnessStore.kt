@@ -278,6 +278,10 @@ internal class LocalFitnessStore(context: Context) :
         return true
     }
 
+    fun hasStepSample(id: String): Boolean =
+        readableDatabase.query("step_samples", arrayOf("id"), "id = ?", arrayOf(id),
+            null, null, null, "1").use { it.moveToFirst() }
+
     /** Inserts an interval once and adjusts totals only by its marginal merged contribution. */
     fun addStepSample(sample: StepSampleWindow): Boolean {
         if (!sample.isValid() || sample.stepCount <= 0 ||
