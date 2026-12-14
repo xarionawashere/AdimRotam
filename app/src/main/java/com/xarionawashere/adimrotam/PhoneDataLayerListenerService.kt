@@ -26,6 +26,7 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
         try {
             dataEvents.forEach { event ->
                 if (event.type == DataEvent.TYPE_CHANGED) {
+                    Log.i(TAG, "DL_RECEIVE_EVENT type=CHANGED path=${event.dataItem.uri.path} uri=${event.dataItem.uri}")
                     runCatching { handleChangedItem(event.dataItem) }
                         .onFailure { error ->
                             Log.e(TAG, "Could not apply one incoming DataItem.", error)
@@ -72,22 +73,29 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
                 data.getBoolean(SyncDataKeys.WATCH_ON_BODY, false) else null,
             updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT)
         )
-        if (!sample.isValid() || sample.stepCount <= 0) return
+        if (!sample.isValid() || sample.stepCount <= 0) {
+            Log.w(TAG, "STEP_REJECT_INVALID id=$id steps=${sample.stepCount} start=${sample.startTimeMillis} end=${sample.endTimeMillis}")
+            return
+        }
+        Log.i(TAG, "STEP_RECEIVED id=$id steps=${sample.stepCount} start=${sample.startTimeMillis} end=${sample.endTimeMillis}")
 
         val store = LocalFitnessStore(applicationContext)
         val result = try {
             val normalized = store.normalizeIncomingStepSample(sample)
             if (normalized == null) {
                 // Intentional legacy baseline policy: valid old samples are deliberately excluded.
+                Log.w(TAG, "STEP_FILTERED_BY_CUTOFF id=$id start=${sample.startTimeMillis} end=${sample.endTimeMillis}")
                 Triple(false, false, true)
             } else {
                 val inserted = store.addStepSample(normalized)
                 val duplicate = !inserted && store.hasStepSample(normalized.id)
+                Log.i(TAG, "STEP_APPLY id=${normalized.id} steps=${normalized.stepCount} inserted=$inserted duplicate=$duplicate normalizedStart=${normalized.startTimeMillis} normalizedEnd=${normalized.endTimeMillis}")
                 Triple(inserted, duplicate, false)
             }
         } finally {
             store.close()
         }
+        Log.i(TAG, "STEP_RESULT id=$id inserted=${result.first} duplicate=${result.second} filtered=${result.third}")
         if (result.first) {
             PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
             notifyPhoneDataChanged()
