@@ -861,6 +861,7 @@ internal class LocalFitnessStore(context: Context) :
                 require(requiredColumns.all { row.has(it) }) {
                     "$table tablosundaki ${index + 1}. kayıtta zorunlu alan eksik."
                 }
+                validateBackupRowSemantics(table, row, index)
             }
         }
 
@@ -912,6 +913,84 @@ internal class LocalFitnessStore(context: Context) :
             appContext,
             SharedSettings(restoredGoal, now, DeviceSource.PHONE)
         )
+    }
+
+    private fun validateBackupRowSemantics(table: String, row: JSONObject, rowIndex: Int) {
+        val prefix = "$table tablosundaki ${rowIndex + 1}. kayıt"
+        fun number(key: String): Double? =
+            if (row.isNull(key)) null else (row.opt(key) as? Number)?.toDouble()
+        fun integer(key: String): Long? = number(key)?.takeIf { it % 1.0 == 0.0 }?.toLong()
+        fun requireCoordinateRange() {
+            require(number("latitude")?.let { it in -90.0..90.0 } == true) {
+                "$prefix geçerli enlem içermiyor."
+            }
+            require(number("longitude")?.let { it in -180.0..180.0 } == true) {
+                "$prefix geçerli boylam içermiyor."
+            }
+        }
+        fun requireNonNegative(vararg fields: String) {
+            fields.forEach { field ->
+                require(number(field)?.let { it >= 0.0 } == true) {
+                    "$prefix $field alanı negatif veya eksik."
+                }
+            }
+        }
+
+        when (table) {
+            "daily_steps" -> {
+                require(runCatching { LocalDate.parse(row.getString("day_key")) }.isSuccess) {
+                    "$prefix geçerli gün anahtarı içermiyor."
+                }
+                requireNonNegative("steps", "updated_at")
+                require(integer("steps") in 0L..Int.MAX_VALUE.toLong()) {
+                    "$prefix adım sayısı sınır dışında."
+                }
+            }
+            "workouts" -> {
+                require(integer("id")?.let { it > 0L } == true) { "$prefix yürüyüş kimliği geçersiz." }
+                requireNonNegative("started_at", "duration_seconds", "distance_meters", "steps", "calories")
+                require(integer("steps") in 0L..Int.MAX_VALUE.toLong()) { "$prefix adım sayısı sınır dışında." }
+                require(integer("calories") in 0L..Int.MAX_VALUE.toLong()) { "$prefix kalori değeri sınır dışında." }
+                require(integer("is_paused") in 0L..1L) { "$prefix duraklatma değeri geçersiz." }
+                val startedAt = integer("started_at") ?: 0L
+                val endedAt = integer("ended_at")
+                require(endedAt == null || endedAt >= startedAt) {
+                    "$prefix bitiş zamanı başlangıç zamanından önce."
+                }
+            }
+            "track_points" -> {
+                require(integer("id")?.let { it > 0L } == true) { "$prefix nokta kimliği geçersiz." }
+                require(integer("workout_id")?.let { it > 0L } == true) { "$prefix yürüyüş bağı geçersiz." }
+                requireNonNegative("timestamp", "accuracy_meters", "distance_from_previous_meters")
+                require(number("speed_meters_per_second")?.let { it >= 0.0 } != false) {
+                    "$prefix hız değeri negatif."
+                }
+                requireCoordinateRange()
+            }
+            "workout_samples" -> {
+                require(integer("id")?.let { it > 0L } == true) { "$prefix örnek kimliği geçersiz." }
+                require(integer("workout_id")?.let { it > 0L } == true) { "$prefix yürüyüş bağı geçersiz." }
+                requireNonNegative("timestamp")
+                require(integer("heart_rate_bpm") in 30L..240L) { "$prefix nabız değeri 30–240 bpm aralığında olmalı." }
+            }
+            "favorite_routes" -> {
+                require(integer("id")?.let { it > 0L } == true) { "$prefix rota kimliği geçersiz." }
+                require(row.optString("name").isNotBlank()) { "$prefix rota adı boş." }
+                requireNonNegative("created_at", "distance_meters")
+                require(integer("source_workout_id")?.let { it > 0L } != false) {
+                    "$prefix kaynak yürüyüş kimliği geçersiz."
+                }
+            }
+            "favorite_route_points" -> {
+                require(integer("id")?.let { it > 0L } == true) { "$prefix nokta kimliği geçersiz." }
+                require(integer("route_id")?.let { it > 0L } == true) { "$prefix rota bağı geçersiz." }
+                requireNonNegative("ordinal", "timestamp", "accuracy_meters", "distance_from_previous_meters")
+                require(number("speed_meters_per_second")?.let { it >= 0.0 } != false) {
+                    "$prefix hız değeri negatif."
+                }
+                requireCoordinateRange()
+            }
+        }
     }
 
     private fun validateBackupColumnValue(table: String, row: JSONObject, rowIndex: Int, key: String) {
