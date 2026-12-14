@@ -2,6 +2,7 @@ package com.xarionawashere.adimrotam
 
 import android.content.Context
 import android.util.Log
+import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
@@ -11,16 +12,19 @@ import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Phone side of Wear Data Layer synchronization. No custom socket, server, or account code. */
 internal object PhoneDataLayerSync {
     private const val TAG = "AdimRotamSync"
-    private val executor = Executors.newSingleThreadExecutor { task ->
+    private const val TASK_TIMEOUT_SECONDS = 10L
+    private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "AdimRotam-DataLayer").apply { isDaemon = true }
     }
     private val replayedLocalState = AtomicBoolean(false)
+    private val retryDelaysMillis = longArrayOf(1_000L, 5_000L, 15_000L, 30_000L)
 
     fun publishStepSample(context: Context, sample: StepSampleWindow) {
         executor.execute { publishStepSampleNow(context.applicationContext, sample) }
@@ -31,6 +35,45 @@ internal object PhoneDataLayerSync {
         executor.execute { publishSettingsNow(context.applicationContext, settings) }
     }
 
+    /**
+     * Ask each connected watch to replay its locally retained intervals and goal.
+     * The phone still receives live DataClient updates; this is the foreground recovery path
+     * for missed updates or a previous temporary Data Layer failure.
+     */
+    fun requestWatchReplay(context: Context) {
+        val appContext = context.applicationContext
+        executor.execute {
+            val nodes = runCatching {
+                Tasks.await(
+                    Wearable.getNodeClient(appContext).connectedNodes,
+                    TASK_TIMEOUT_SECONDS,
+                    TimeUnit.SECONDS
+                )
+            }.getOrElse {
+                Log.w(TAG, "Could not find a connected watch to request a sync replay.", it)
+                return@execute
+            }
+
+            if (nodes.isEmpty()) return@execute
+            val payload = System.currentTimeMillis().toString().toByteArray(Charsets.UTF_8)
+            nodes.forEach { node ->
+                runCatching {
+                    Tasks.await(
+                        Wearable.getMessageClient(appContext).sendMessage(node.id, SyncPaths.PING, payload),
+                        TASK_TIMEOUT_SECONDS,
+                        TimeUnit.SECONDS
+                    )
+                }.onFailure {
+                    PhoneWatchStatusRepository.recordSyncError(
+                        appContext,
+                        "Saatten veri yeniden istenemedi: ${it.message ?: "bağlantı hatası"}"
+                    )
+                    Log.w(TAG, "Could not request retained watch samples from ${node.displayName}.", it)
+                }
+            }
+        }
+    }
+
     fun publishLocalState(context: Context) {
         if (!replayedLocalState.compareAndSet(false, true)) return
         val appContext = context.applicationContext
@@ -38,7 +81,9 @@ internal object PhoneDataLayerSync {
             val store = LocalFitnessStore(appContext)
             try {
                 val since = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)
-                store.getStepSamples(DeviceSource.PHONE, since).forEach { publishStepSampleNow(appContext, it) }
+                store.getStepSamples(DeviceSource.PHONE, since).forEach {
+                    publishStepSampleNow(appContext, it)
+                }
                 publishSettingsNow(appContext, store.getDailyGoalSettings())
             } catch (error: Exception) {
                 Log.w(TAG, "Could not replay local phone data to the paired watch.", error)
@@ -49,7 +94,11 @@ internal object PhoneDataLayerSync {
         }
     }
 
-    private fun publishStepSampleNow(context: Context, sample: StepSampleWindow) {
+    private fun publishStepSampleNow(
+        context: Context,
+        sample: StepSampleWindow,
+        attempt: Int = 0
+    ) {
         val request = PutDataMapRequest.create(SyncPaths.STEP_SAMPLE_PREFIX + sample.id).apply {
             dataMap.putString(SyncDataKeys.ID, sample.id)
             dataMap.putString(SyncDataKeys.SOURCE, sample.deviceSource.wireValue)
@@ -60,19 +109,42 @@ internal object PhoneDataLayerSync {
             dataMap.putBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, sample.watchOnBody != null)
             dataMap.putBoolean(SyncDataKeys.WATCH_ON_BODY, sample.watchOnBody == true)
         }.asPutDataRequest().setUrgent()
+
         runCatching {
             Wearable.getDataClient(context).putDataItem(request)
-                .addOnFailureListener {
-                    PhoneWatchStatusRepository.recordSyncError(context, "Adım örneği aktarımı başarısız: ${it.message}")
-                    Log.w(TAG, "Step transfer failed; local data is retained.", it)
+                .addOnFailureListener { error ->
+                    scheduleStepSampleRetry(context, sample, attempt, error)
                 }
-        }.onFailure {
-            PhoneWatchStatusRepository.recordSyncError(context, "Wear Data Layer kullanılamıyor: ${it.message}")
-            Log.w(TAG, "Wear Data Layer is not currently available.", it)
+        }.onFailure { error ->
+            scheduleStepSampleRetry(context, sample, attempt, error)
         }
     }
 
-    private fun publishSettingsNow(context: Context, settings: SharedSettings) {
+    private fun scheduleStepSampleRetry(
+        context: Context,
+        sample: StepSampleWindow,
+        attempt: Int,
+        error: Throwable
+    ) {
+        if (attempt >= retryDelaysMillis.size) {
+            replayedLocalState.set(false)
+            PhoneWatchStatusRepository.recordSyncError(
+                context,
+                "Adım örneği saatle paylaşılamadı: ${error.message ?: "aktarımı yeniden deneme sınırına ulaşıldı"}"
+            )
+            Log.w(TAG, "Step transfer failed after retries; local data is retained.", error)
+            return
+        }
+        executor.schedule({
+            publishStepSampleNow(context.applicationContext, sample, attempt + 1)
+        }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
+    }
+
+    private fun publishSettingsNow(
+        context: Context,
+        settings: SharedSettings,
+        attempt: Int = 0
+    ) {
         if (!settings.isValid()) return
         // A unique revision path prevents a stale offline setting from overwriting a newer revision.
         val path = SyncPaths.DAILY_GOAL_PREFIX + settings.updatedAtMillis + "-" + settings.updatedBy.wireValue
@@ -81,15 +153,32 @@ internal object PhoneDataLayerSync {
             dataMap.putLong(SyncDataKeys.UPDATED_AT, settings.updatedAtMillis)
             dataMap.putString(SyncDataKeys.UPDATED_BY, settings.updatedBy.wireValue)
         }.asPutDataRequest().setUrgent()
+
         runCatching {
             Wearable.getDataClient(context).putDataItem(request)
-                .addOnFailureListener {
-                    PhoneWatchStatusRepository.recordSyncError(context, "Hedef aktarımı başarısız: ${it.message}")
-                    Log.w(TAG, "Goal transfer failed; local setting is retained.", it)
-                }
-        }.onFailure {
-            PhoneWatchStatusRepository.recordSyncError(context, "Wear Data Layer kullanılamıyor: ${it.message}")
-            Log.w(TAG, "Wear Data Layer is not currently available.", it)
+                .addOnFailureListener { error -> scheduleSettingsRetry(context, settings, attempt, error) }
+        }.onFailure { error ->
+            scheduleSettingsRetry(context, settings, attempt, error)
         }
+    }
+
+    private fun scheduleSettingsRetry(
+        context: Context,
+        settings: SharedSettings,
+        attempt: Int,
+        error: Throwable
+    ) {
+        if (attempt >= retryDelaysMillis.size) {
+            replayedLocalState.set(false)
+            PhoneWatchStatusRepository.recordSyncError(
+                context,
+                "Günlük hedef saatle paylaşılamadı: ${error.message ?: "aktarımı yeniden deneme sınırına ulaşıldı"}"
+            )
+            Log.w(TAG, "Goal transfer failed after retries; local setting is retained.", error)
+            return
+        }
+        executor.schedule({
+            publishSettingsNow(context.applicationContext, settings, attempt + 1)
+        }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
     }
 }
