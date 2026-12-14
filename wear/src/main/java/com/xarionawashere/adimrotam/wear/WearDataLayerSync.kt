@@ -7,6 +7,7 @@ import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 import java.util.concurrent.Executors
@@ -42,6 +43,13 @@ internal object WearDataLayerSync {
         executor.execute { publishSettingsNow(context.applicationContext, settings) }
     }
 
+    fun publishWorkoutRecord(context: Context, record: SharedWorkoutRecord) {
+        if (!record.isValid() || record.source != DeviceSource.WATCH ||
+            record.status != "COMPLETED" || record.endedAtMillis == null
+        ) return
+        executor.execute { publishWorkoutRecordNow(context.applicationContext, record) }
+    }
+
     fun publishLocalState(context: Context, force: Boolean = false) {
         if (force) {
             if (!shouldStartForcedReplay()) return
@@ -57,6 +65,9 @@ internal object WearDataLayerSync {
                 val since = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)
                 store.getStepSamples(DeviceSource.WATCH, since).forEach {
                     publishStepSampleNow(appContext, it)
+                }
+                store.getWorkoutRecords().forEach {
+                    publishWorkoutRecordNow(appContext, it)
                 }
                 publishSettingsNow(appContext, store.getSharedSettings())
             } catch (error: Exception) {
@@ -116,6 +127,51 @@ internal object WearDataLayerSync {
         }
         executor.schedule({
             publishStepSampleNow(context.applicationContext, sample, attempt + 1)
+        }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
+    }
+
+    private fun publishWorkoutRecordNow(
+        context: Context,
+        record: SharedWorkoutRecord,
+        attempt: Int = 0
+    ) {
+        val endedAt = record.endedAtMillis ?: return
+        val request = PutDataMapRequest.create(SyncPaths.WORKOUT_PREFIX + record.id).apply {
+            dataMap.putString(SyncDataKeys.ID, record.id)
+            dataMap.putString(SyncDataKeys.SOURCE, record.source.wireValue)
+            dataMap.putLong(SyncDataKeys.START_TIME, record.startedAtMillis)
+            dataMap.putLong(SyncDataKeys.END_TIME, endedAt)
+            dataMap.putLong(SyncDataKeys.DURATION_SECONDS, record.durationSeconds)
+            dataMap.putDouble(SyncDataKeys.DISTANCE_METERS, record.distanceMeters)
+            dataMap.putInt(SyncDataKeys.STEP_COUNT, record.steps)
+            dataMap.putInt(SyncDataKeys.CALORIES, record.calories)
+            dataMap.putString(SyncDataKeys.STATUS, record.status)
+            dataMap.putLong(SyncDataKeys.UPDATED_AT, record.updatedAtMillis)
+            // Force a new DataItem revision on replay if the first delivery was not processed.
+            dataMap.putLong("transfer_revision", System.currentTimeMillis())
+        }.asPutDataRequest().setUrgent()
+
+        runCatching {
+            Wearable.getDataClient(context).putDataItem(request)
+                .addOnFailureListener { error -> scheduleWorkoutRecordRetry(context, record, attempt, error) }
+        }.onFailure { error ->
+            scheduleWorkoutRecordRetry(context, record, attempt, error)
+        }
+    }
+
+    private fun scheduleWorkoutRecordRetry(
+        context: Context,
+        record: SharedWorkoutRecord,
+        attempt: Int,
+        error: Throwable
+    ) {
+        if (attempt >= retryDelaysMillis.size) {
+            replayedLocalState.set(false)
+            Log.w(TAG, "Workout summary transfer failed; the record remains in the local outbox.", error)
+            return
+        }
+        executor.schedule({
+            publishWorkoutRecordNow(context.applicationContext, record, attempt + 1)
         }, retryDelaysMillis[attempt], TimeUnit.MILLISECONDS)
     }
 
