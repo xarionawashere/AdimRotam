@@ -32,6 +32,17 @@ class StepSampleMergerTest {
         ))
     }
 
+    @Test fun watchGoalSizedStepTotalIsPreservedAcrossMultipleIntervals() {
+        val hour = 60_000L * 60L
+        val samples = listOf(
+            sample("w4", DeviceSource.WATCH, hour * 3, hour * 4, 2_500),
+            sample("w2", DeviceSource.WATCH, hour, hour * 2, 2_500),
+            sample("w1", DeviceSource.WATCH, 0, hour, 2_500),
+            sample("w3", DeviceSource.WATCH, hour * 2, hour * 3, 2_500)
+        )
+        assertEquals(10_000, StepSampleMerger.totalForRange(samples, 0L, hour * 24L))
+    }
+
     @Test fun watchRemainsUsableWhenPhoneHasNoSamples() {
         assertEquals(900, StepSampleMerger.totalForRange(
             listOf(sample("w", DeviceSource.WATCH, 0, 60_000, 900)), 0, 60_000
