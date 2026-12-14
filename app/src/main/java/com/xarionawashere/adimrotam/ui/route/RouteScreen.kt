@@ -597,7 +597,7 @@ private fun InteractiveRouteMap(
             )
         } else {
             Text(
-                if (tiles.isEmpty()) "GPS rotası · çevrimdışı harita paketi yok" else "Parmakla taşı · yakınlaştır",
+                if (tiles.isEmpty()) "GPS rotası · harita yok" else "Parmakla taşı · yakınlaştır",
                 modifier = Modifier.align(Alignment.TopStart).padding(9.dp)
                     .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)).padding(horizontal = 8.dp, vertical = 5.dp),
                 color = MaterialTheme.colorScheme.onSurface,
