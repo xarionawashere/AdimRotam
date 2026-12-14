@@ -313,6 +313,19 @@ internal object WearDataLayerSync {
 
     private fun putPendingItem(context: Context, item: PendingSyncItem) {
         val payload = JSONObject(item.payloadJson)
+        // A successful DataClient write only proves local acceptance. Require a live paired node
+        // before treating this attempt as a real transport attempt; the SQLite outbox remains the
+        // source of truth and retries when the phone is reachable again.
+        val nodes = Tasks.await(
+            Wearable.getNodeClient(context).connectedNodes,
+            TASK_TIMEOUT_SECONDS,
+            TimeUnit.SECONDS
+        )
+        if (nodes.isEmpty()) {
+            Log.w(TAG, "DL_WAIT_NO_CONNECTED_NODE kind=${item.kind} syncId=${item.id}; item retained in local outbox.")
+            error("No connected phone/Wear node; retaining ${item.id} in the durable outbox.")
+        }
+        Log.i(TAG, "DL_TRANSPORT_READY kind=${item.kind} syncId=${item.id} nodes=${nodes.joinToString { it.displayName }}")
         val localNodeId = resolveLocalNodeId(context)
         val request = when (item.kind) {
             KIND_STEP -> {
