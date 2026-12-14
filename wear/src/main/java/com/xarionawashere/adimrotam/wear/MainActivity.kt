@@ -191,7 +191,7 @@ class MainActivity : ComponentActivity(),
                         refreshFromStore()
                     },
                     onTogglePause = {
-                        walkStore.togglePause()
+                        walkStore.togglePause(todayWatchSteps)
                         refreshFromStore()
                     },
                     onFinishWalk = {
