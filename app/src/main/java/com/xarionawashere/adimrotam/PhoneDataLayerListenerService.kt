@@ -20,13 +20,22 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
     override fun onDataChanged(dataEvents: DataEventBuffer) {
         try {
             dataEvents.forEach { event ->
-                if (event.type == DataEvent.TYPE_CHANGED) handleChangedItem(event.dataItem)
+                if (event.type == DataEvent.TYPE_CHANGED) {
+                    // Isolate each DataItem: one malformed/stale item must not block later samples.
+                    runCatching { handleChangedItem(event.dataItem) }.onFailure { error ->
+                        Log.w(TAG, "Could not apply one Wear Data Layer item.", error)
+                        PhoneWatchStatusRepository.recordSyncError(
+                            applicationContext,
+                            "Senkronizasyon verisi uygulanamadı: ${error.message ?: "bilinmeyen hata"}"
+                        )
+                    }
+                }
             }
         } catch (error: Exception) {
-            Log.w(TAG, "Could not apply a Wear Data Layer update.", error)
+            Log.w(TAG, "Could not iterate Wear Data Layer updates.", error)
             PhoneWatchStatusRepository.recordSyncError(
                 applicationContext,
-                "Senkronizasyon verisi uygulanamadı: ${error.message ?: "bilinmeyen hata"}"
+                "Senkronizasyon verisi okunamadı: ${error.message ?: "bilinmeyen hata"}"
             )
         } finally {
             dataEvents.release()
@@ -40,6 +49,8 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
             path.startsWith(SyncPaths.STEP_SAMPLE_PREFIX) -> {
                 val id = data.getString(SyncDataKeys.ID) ?: return
                 val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) ?: return
+                // Only watch-originated intervals belong in the phone receiver; ignore local echoes.
+                if (source != DeviceSource.WATCH) return
                 val known = data.getBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, false)
                 val sample = StepSampleWindow(
                     id = id,
@@ -62,6 +73,7 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
             }
             path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
                 val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
+                if (source != DeviceSource.WATCH) return
                 val settings = SharedSettings(
                     dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
                     updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
