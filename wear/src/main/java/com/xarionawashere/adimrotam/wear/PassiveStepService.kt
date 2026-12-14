@@ -13,13 +13,15 @@ import java.time.Instant
 /** Receives OS-batched step intervals; SQLite commit always precedes transport enqueue. */
 internal class PassiveStepService : PassiveListenerService() {
     override fun onNewDataPointsReceived(dataPoints: DataPointContainer) {
+        val stepPoints = dataPoints.getData(DataType.STEPS)
+        Log.i(TAG, "HEALTH_BATCH received stepPoints=${stepPoints.size}")
         val store = WearLocalStore(applicationContext)
         val committedSamples = mutableListOf<StepSampleWindow>()
         try {
             val bootInstant = Instant.ofEpochMilli(
                 System.currentTimeMillis() - SystemClock.elapsedRealtime()
             )
-            dataPoints.getData(DataType.STEPS).forEach { point ->
+            stepPoints.forEach { point ->
                 runCatching {
                     val count = point.value.toLong().coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
                     val start = point.getStartInstant(bootInstant).toEpochMilli()
@@ -33,7 +35,9 @@ internal class PassiveStepService : PassiveListenerService() {
                             watchOnBody = null
                         )
                         val inserted = store.addStepSample(sample)
-                        if (inserted || store.hasStepSample(sample.id)) committedSamples += sample
+                        val alreadyStored = !inserted && store.hasStepSample(sample.id)
+                        Log.i(TAG, "HEALTH_SAMPLE start=$start end=$end steps=$count inserted=$inserted alreadyStored=$alreadyStored")
+                        if (inserted || alreadyStored) committedSamples += sample
                     }
                 }.onFailure { Log.w(TAG, "Ignoring malformed Health Services step interval.", it) }
             }
@@ -50,11 +54,13 @@ internal class PassiveStepService : PassiveListenerService() {
         }
 
         // Local durable insert succeeded before any transfer attempt was scheduled.
+        Log.i(TAG, "HEALTH_BATCH persistedSamples=${committedSamples.size}")
         committedSamples.forEach { WearDataLayerSync.publishStepSample(applicationContext, it) }
         sendBroadcast(Intent(WearLocalStore.ACTION_STEPS_UPDATED).setPackage(packageName))
     }
 
     override fun onPermissionLost() {
+        Log.e(TAG, "HEALTH_PERMISSION_LOST callback received")
         val store = WearLocalStore(applicationContext)
         try {
             store.setHealthStatus(WearLocalStore.STATUS_NEEDS_PERMISSION)
