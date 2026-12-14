@@ -102,6 +102,10 @@ internal object WearDataLayerSync {
      */
     fun publishLocalState(context: Context, force: Boolean = false) {
         withStore(context, if (force) "forced reconnect replay" else "local state replay") { app, store ->
+            if (force) {
+                store.resetPendingSyncAttempts()
+                Log.i(TAG, "DL_REPLAY_RESET_BACKOFF pending=" + store.pendingSyncCount())
+            }
             val since = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)
             val samples = store.getStepSamples(DeviceSource.WATCH, since)
             val workouts = store.getWorkoutRecords()
