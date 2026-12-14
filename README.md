@@ -42,7 +42,7 @@ Durumlar uygulama kaynak koduna göre verilmiştir. **Uygulandı**, temel kod yo
 | Telefon | Arka plan adım takibi | **Kısmen uygulandı** | Foreground service ve kalıcı bildirim kullanılır. Pil optimizasyonu ve servis davranışı üreticiye göre değişebilir. |
 | Telefon | Yürüyüş oturumları | **Uygulandı** | Başlatma, duraklatma, devam ettirme ve bitirme; oturumun adım, süre ve özet bilgileri yerelde kaydedilir. |
 | Telefon | GPS rota kaydı | **Kısmen uygulandı** | Yürüyüş sırasında izin ve konum sağlayıcısı uygunsa GPS noktaları kaydedilir. GPS olmadan oturumun süresi ve adımları yine takip edilebilir; rota/mesafe eksik kalabilir. |
-| Telefon | Rota ekranı | **Kısmen uygulandı** | Rota çizgisi, başlangıç/bitiş işaretleri, yakınlaştırma ve sürükleme bulunur. Bu ekran adım adım navigasyon servisi değildir. |
+| Telefon | Rota ekranı | **Uygulandı** | Kaydedilen rotanın noktaları otomatik görünüme sığdırılır; sürükleme/yakınlaştırma ve tek dokunuşla tekrar sığdırma vardır. Boş veya tek noktalı rotaya açıklayıcı durum gösterilir. Adım adım navigasyon servisi değildir. |
 | Telefon | Çevrimdışı harita paketi | **Kısmen uygulandı** | Kullanıcının seçtiği raster `.mbtiles` dosyası içe alınır ve cihazda saklanır. Vektör/PBF MBTiles desteği veya harita indirme servisi yoktur. |
 | Telefon | GPX içe/dışa aktarma | **Uygulandı** | Track, route veya (yalnızca bunlarda en az iki geçerli nokta yoksa) waypoint dizisi içe aktarılır; dışa aktarma GPX 1.1 üretir. Giriş 20 MiB ve toplam 100.000 nokta ile sınırlıdır; geçersiz/bozuk dosya kullanıcıya hata olarak döner. Farklı üreticilerle gerçek cihaz doğrulaması ayrıca sürer. |
 | Telefon | Favori rotalar | **Uygulandı** | Kaydedilen veya içe aktarılan rotalar yerelde saklanabilir, açılabilir ve silinebilir. |
@@ -51,11 +51,11 @@ Durumlar uygulama kaynak koduna göre verilmiştir. **Uygulandı**, temel kod yo
 | Telefon | Nabız ve bölgeler | **Kısmen uygulandı** | BPM değeri kullanıcı tarafından elle girilir; nabız bölgeleri yaşa dayalı tahmini maksimum nabız üzerinden hesaplanır. Otomatik nabız sensörü entegrasyonu yoktur. |
 | Telefon | JSON yedeği | **Uygulandı** | Yedek biçimi, tablolar, alan adları, veri türleri, kayıt sayısı ve boyut restore öncesi doğrulanır. Veritabanı değişimi tek transaction içinde yapılır; bozuk yedek başarısız olursa mevcut veriler korunur. Yedek en fazla 16 Mi karakter/200.000 kayıt kabul eder; MBTiles ve senkron adım örnekleri dahil değildir. Restore edilen telefon hedefi saat ile yeniden eşitlenir. |
 | Telefon | Paylaşım kartı | **Uygulandı** | Tamamlanan yürüyüş için PNG özet üretilir ve Android paylaşım menüsü açılır. |
-| Telefon | Ana ekran widget'ı | **Kısmen uygulandı** | Adım sayısı ve hedef ilerlemesi gösterilir. Farklı launcher boyutları ve üretici davranışları gerçek cihazlarda sınanmalıdır. |
+| Telefon | Ana ekran widget'ı | **Kısmen uygulandı** | Adım sayısı, hedef ve ilerleme gösterilir; hedef değişince widget hemen yenilenir. Yerel veri okunamazsa çökme yerine açıklayıcı durum gösterilir. Farklı launcher boyutları ve üretici davranışları gerçek cihazlarda sınanmalıdır. |
 | Telefon | Otomatik yürüyüş algılama | **Kısmen uygulandı** | Adım takip hizmeti çalışırken 2 dakika içinde en az 45 adım görülmesi oturum başlatabilir. Eşik tabanlıdır ve yanlış pozitif üretebilir. |
 | Telefon | Çevrimdışı sesli koçluk | **Kısmen uygulandı** | Kilometre başına konuşma için cihazda ağ gerektirmeyen Türkçe TTS sesi bulunmalıdır. Böyle bir ses yoksa çevrimiçi sese geçilmez. |
 | Telefon + saat | Adım ve hedef eşitlemesi | **Kısmen uygulandı** | Wearable Data Layer üzerinden adım örnek aralıkları ve günlük hedef iki yönde aktarılır. Çakışan örnekler ortak birleştirme kuralıyla ele alınır; fiziksel cihazlarla uçtan uca doğrulama gerekir. |
-| Telefon | Saat durumu ekranı | **Kısmen uygulandı** | Son durum/aktarım, pil, şarj durumu, model, uygulama sürümü, adım toplamları, hedef karşılaştırması ve PING/PONG ölçümü gösterilebilir. Saat bağlantıda değilse son rapor eski olabilir. |
+| Telefon | Saat durumu ekranı | **Kısmen uygulandı** | Son durum raporunun yaşı 5 dakikayı aşarsa ekranda açıkça eski olarak işaretlenir; yenileme PING/PONG kontrolünü ve saat tarafında yeni durum raporu yayınını tetikler. Pil, adım kaynağı ve hedef alanlarının gerçek cihazdaki güncelliği ile kopma/yeniden bağlanma davranışı fiziksel test gerektirir. |
 | Wear OS | Pasif adım toplama | **Kısmen uygulandı** | Health Services kullanılır; saat desteği, etkinlik tanıma izni ve sistem servisinin çalışması gerekir. Destek/izin hataları durum olarak kaydedilir. |
 | Wear OS | Beş sayfalı arayüz | **Uygulandı** | Adımlar, Aktif Yürüyüş, Bugün, Saat Durumu ve Günlük Hedef sayfaları; koyu tema, hedef halkası ve AdımRotam vektör logosu. Farklı ekranlarda kullanılabilirlik testi gerekir. |
 | Wear OS | Saatte yürüyüş oturumu | **Kısmen uygulandı** | Saat üzerinde başlatma, duraklatma/devam ve bitirme ile süre/adım özeti yerel tutulur. Bu oturum GPS rotası olarak kaydedilmez ve tam yürüyüş kaydı telefona aktarılmaz. |
@@ -149,13 +149,17 @@ Mevcut birim testleri; adım hedefi/ilerleme hesapları, ham adım sayacı farkl
 
 ### Gerçek cihaz kontrol listesi
 
-- [ ] Telefon adım sayımı başlatıldığında/kapatıldığında ve ekran kilitlendiğinde davranışı doğrula.
-- [ ] Konum iznini reddederek veya GPS'i kapatarak yürüyüşün çökmeden devam ettiğini kontrol et.
+- [ ] Telefon adım sayımını başlat/kapat; ekran kilidi, uygulamadan çıkış ve pil optimizasyonu açık/kapalı durumlarında arka plan davranışını karşılaştır.
+- [ ] Etkinlik tanıma iznini reddet ve sonradan ver; adım takibi durumunun doğru açıklandığını ve izin geri verilince takip hizmetinin toparlandığını kontrol et.
+- [ ] Konum iznini reddederek veya GPS'i kapatarak yürüyüşün çökmeden devam ettiğini; GPS geri açıldığında yeni rota noktalarının gelmesini doğrula.
+- [ ] Uygulama sürecini sistemden sonlandırıp yeniden aç; kayıt/servis durumu tutarlı mı ve çift takip oluşuyor mu kontrol et.
+- [ ] Track Back'i en az iki noktası olan rota, tek nokta ve boş rota ile dene; ters yön işaretlerini, sığdırmayı ve rota seçince eski yakınlaştırmanın taşınmadığını kontrol et.
 - [ ] Yürüyüşü başlat, duraklat, devam ettir ve bitir; süre, adım, GPS noktası ve geçmiş kaydını karşılaştır.
 - [ ] GPX sınırlarını gerçek cihazda doğrula: bozuk dosya reddedilsin, 20 MiB ve 100.000 nokta üstü dosya açık hata versin; track/route/waypoint önceliği beklenen rotayı oluştursun.
 - [ ] JSON yedeği için geçerli, bozuk, eksik tablo/alan, tekrar eden ID, aşırı kayıt ve 50 MiB üstü dosyayı dene; başarısız restore sonrasında eski kayıtların korunduğunu kontrol et.
-- [ ] Widget'ı farklı boyutlarda ekle, hedefi değiştir ve güncellenmesini kontrol et.
+- [ ] Widget'ı farklı boyutlarda ve en az iki launcher'da ekle; hedef değişikliğinin anında yansıdığını ve yerel veri okunamadığında widget'ın hata durumu gösterdiğini doğrula.
 - [ ] Wear OS'ta etkinlik tanıma izni, Health Services desteği, yeniden başlatma ve ambient ekran durumlarını dene.
-- [ ] Saat ve telefonu eşleştir; çevrimdışı/yeniden bağlantı senaryosunda adım ve hedeflerin eşitlenmesini kontrol et.
+- [ ] Telefon hedefini değiştir, ardından saat hedefini ayrı olarak değiştir; her iki yönün de aynı değere uzlaştığını ve eski çevrimdışı hedefin yeni hedefi ezmediğini kontrol et.
 - [ ] İki cihazda adım sayımı aynı anda çalışırken günlük toplamın iki katına çıkmadığını dene.
-- [ ] Saat durumu ekranında pil/şarj, son rapor, hedef uyumu ve PING/PONG ölçümünün gerçek saatte nasıl davrandığını gözlemle.
+- [ ] Saat durumu ekranında pil/şarj, son rapor, hedef uyumu ve PING/PONG ölçümünü gerçek saatte doğrula; rapor 5 dakikadan eskiyken uyarı gösterildiğini ve Yenile'nin yeni rapor istediğini kontrol et.
+- [ ] Telefon-saat bağlantısını kesip yeniden kur; son raporun eski/yenilendi durumlarını, günlük hedefin iki yönde uzlaşmasını ve aynı anda iki cihaz adım sayarken birleşik toplamı karşılaştır.
