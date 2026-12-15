@@ -48,6 +48,8 @@ internal object WearDataLayerSync {
     @Volatile private var walkDrainScheduled = false
     private val retryDelays = longArrayOf(1_000L, 3_000L, 10_000L)
     private val stepSampleRetryDelays = longArrayOf(1_000L, 3_000L, 10_000L)
+    private val stepSampleInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val stepOutboxDrainQueued = AtomicBoolean(false)
 
     fun publishStepSample(context: Context, sample: StepSampleWindow) {
         if (!sample.isValid() || sample.stepCount <= 0 || sample.deviceSource != DeviceSource.WATCH) return
@@ -55,8 +57,9 @@ internal object WearDataLayerSync {
         val prefs = app.getSharedPreferences(PREFS_STEP_OUTBOX, Context.MODE_PRIVATE)
         if (!prefs.contains(ACKED_STEP_PREFIX + sample.id)) {
             prefs.edit().putString(PENDING_STEP_PREFIX + sample.id, stepSamplePayload(sample).toString()).apply()
-            transmitStepSample(app, sample.id, 0)
+            queueStepSampleTransmission(app, sample.id)
         }
+        republishPendingStepSamples(app)
         if (stepSummaryQueued.compareAndSet(false, true)) {
             executor.schedule({
                 stepSummaryQueued.set(false)
@@ -336,12 +339,27 @@ internal object WearDataLayerSync {
         }.asPutDataRequest().setUrgent()
 
     /** Retransmit the same sample ID until the peer ACKs durable SQLite storage. */
+    private fun queueStepSampleTransmission(context: Context, sampleId: String) {
+        if (sampleId.isBlank()) return
+        if (stepSampleInFlight.add(sampleId)) transmitStepSample(context.applicationContext, sampleId, 0)
+    }
+
     private fun transmitStepSample(context: Context, sampleId: String, attempt: Int) {
         executor.execute {
             val app = context.applicationContext
             val prefs = app.getSharedPreferences(PREFS_STEP_OUTBOX, Context.MODE_PRIVATE)
-            val raw = prefs.getString(PENDING_STEP_PREFIX + sampleId, null) ?: return@execute
-            val payload = runCatching { JSONObject(raw) }.getOrNull() ?: return@execute
+            val raw = prefs.getString(PENDING_STEP_PREFIX + sampleId, null)
+            if (raw == null) {
+                stepSampleInFlight.remove(sampleId)
+                return@execute
+            }
+            val payloadResult = runCatching { JSONObject(raw) }
+            if (payloadResult.isFailure) {
+                stepSampleInFlight.remove(sampleId)
+                Log.e(TAG, "Invalid local step sample outbox payload id=" + sampleId, payloadResult.exceptionOrNull())
+                return@execute
+            }
+            val payload = payloadResult.getOrThrow()
             val sent = runCatching {
                 Tasks.await(Wearable.getDataClient(app).putDataItem(stepSampleRequest(payload)),
                     TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -357,13 +375,22 @@ internal object WearDataLayerSync {
             } else if (prefs.contains(PENDING_STEP_PREFIX + sampleId)) {
                 Log.w(TAG, "STEP_SAMPLE_ACK_TIMEOUT id=" + sampleId + "; retained for reconnect")
             }
+            if (attempt >= stepSampleRetryDelays.size) stepSampleInFlight.remove(sampleId)
         }
     }
 
     private fun republishPendingStepSamples(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS_STEP_OUTBOX, Context.MODE_PRIVATE)
-        prefs.all.keys.filter { it.startsWith(PENDING_STEP_PREFIX) }.forEach { key ->
-            transmitStepSample(context.applicationContext, key.removePrefix(PENDING_STEP_PREFIX), 0)
+        if (!stepOutboxDrainQueued.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        executor.execute {
+            try {
+                val prefs = app.getSharedPreferences(PREFS_STEP_OUTBOX, Context.MODE_PRIVATE)
+                prefs.all.keys.filter { it.startsWith(PENDING_STEP_PREFIX) }.forEach { key ->
+                    queueStepSampleTransmission(app, key.removePrefix(PENDING_STEP_PREFIX))
+                }
+            } finally {
+                stepOutboxDrainQueued.set(false)
+            }
         }
     }
 
@@ -419,6 +446,7 @@ internal object WearDataLayerSync {
             if (acknowledgedAt != null && acknowledgedAt < cutoff) editor.remove(entry.key)
         }
         editor.apply()
+        stepSampleInFlight.remove(sampleId)
         deleteStepSampleDataItem(app, sampleId)
         if (ackUri != null) {
             Wearable.getDataClient(app).deleteDataItems(ackUri)
