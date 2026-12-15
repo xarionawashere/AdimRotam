@@ -81,7 +81,10 @@ internal object WearDataLayerSync {
                     val record = activeRecord ?: walkStore.getLastCompletedRecord()
                     if (record != null) queueWalkState(app, recordPayload(record, DeviceSource.WATCH))
                     WearDeviceStatusReporter.publish(app, store)
-                    publishLink(app, connected = true, reason = if (force) "reconnect_snapshot" else "snapshot")
+                    val connected = runCatching {
+                        Tasks.await(Wearable.getNodeClient(app).connectedNodes, TIMEOUT_SECONDS, TimeUnit.SECONDS).isNotEmpty()
+                    }.getOrDefault(false)
+                    publishLink(app, connected = connected, reason = if (force) "reconnect_snapshot" else "snapshot")
                 } finally {
                     store.close()
                 }
@@ -130,7 +133,7 @@ internal object WearDataLayerSync {
                         TIMEOUT_SECONDS, TimeUnit.SECONDS
                     )
                 }
-                val request = PutDataMapRequest.create(SyncPaths.COMMAND).apply {
+                val request = PutDataMapRequest.create(SyncPaths.COMMAND_PREFIX + Uri.encode(id)).apply {
                     dataMap.putString(SyncDataKeys.ID, id)
                     dataMap.putString(SyncDataKeys.COMMAND_ID, id)
                     dataMap.putString(SyncDataKeys.SESSION_ID, payload.optString(SyncDataKeys.SESSION_ID))
@@ -390,6 +393,10 @@ internal object WearDataLayerSync {
         .put(SyncDataKeys.UPDATED_AT, record.updatedAtMillis)
         .put(SyncDataKeys.TS, record.updatedAtMillis)
         .put(SyncDataKeys.REVISION, record.updatedAtMillis)
+
+    fun publishLinkStatus(context: Context, connected: Boolean, reason: String = "heartbeat") {
+        executor.execute { publishLink(context.applicationContext, connected, reason) }
+    }
 
     private fun publishLink(context: Context, connected: Boolean, reason: String) {
         val now = nextRevision()
