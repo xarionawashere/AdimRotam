@@ -281,7 +281,7 @@ internal class WearLocalStore(context: Context) :
     }
 
     fun getDailyGoalSnapshot(): DailyGoalSnapshot =
-        DailyGoalSnapshot(getDailyGoal(), getSettingUpdatedAt(KEY_DAILY_GOAL), getSettingSource(KEY_DAILY_GOAL))
+        DailyGoalSnapshot(getDailyGoal(), maxOf(1L, getSettingUpdatedAt(KEY_DAILY_GOAL)), getSettingSource(KEY_DAILY_GOAL))
 
     fun setDailyGoal(goal: Int) {
         val normalized = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
