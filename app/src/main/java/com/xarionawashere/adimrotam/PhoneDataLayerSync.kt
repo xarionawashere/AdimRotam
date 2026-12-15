@@ -89,7 +89,7 @@ internal object PhoneDataLayerSync {
             .put(SyncDataKeys.UPDATED_AT, now)
             .put(SyncDataKeys.TS, now)
             .put(SyncDataKeys.REVISION, now)
-            .put("id", UUID.randomUUID().toString())
+            
         queueWalkState(context.applicationContext, payload)
     }
 
@@ -261,7 +261,7 @@ internal object PhoneDataLayerSync {
 
     private fun publishGoalNow(context: Context, settings: SharedSettings) {
         if (!settings.isValid()) return
-        val revision = maxOf(settings.updatedAtMillis, nextRevision())
+        val revision = settings.updatedAtMillis.takeIf { it > 0L } ?: 1L
         val request = PutDataMapRequest.create(SyncPaths.DAILY_GOAL).apply {
             dataMap.putString(SyncDataKeys.ID, "goal:${settings.updatedBy.wireValue}:$revision")
             dataMap.putString(SyncDataKeys.SOURCE, settings.updatedBy.wireValue)
