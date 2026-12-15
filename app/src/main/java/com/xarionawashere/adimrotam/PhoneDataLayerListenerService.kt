@@ -151,9 +151,11 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
 
     private fun replyPong(payload: ByteArray, nodeId: String?) {
         runCatching { JSONObject(String(payload, StandardCharsets.UTF_8)) }.getOrElse { JSONObject() }.let { json ->
+            val now = System.currentTimeMillis()
+            if (json.optLong("sent_at", 0L) <= 0L) json.put("sent_at", json.optLong(SyncDataKeys.TS, now))
             json.put(SyncDataKeys.SOURCE, DeviceSource.PHONE.wireValue)
-            json.put(SyncDataKeys.TS, System.currentTimeMillis())
-            json.put(SyncDataKeys.REVISION, System.currentTimeMillis())
+            json.put(SyncDataKeys.TS, now)
+            json.put(SyncDataKeys.REVISION, now)
             val bytes = json.toString().toByteArray(StandardCharsets.UTF_8)
             Wearable.getNodeClient(applicationContext).connectedNodes.addOnSuccessListener { nodes ->
                 nodes.filter { nodeId.isNullOrBlank() || it.id == nodeId }.forEach { node ->
