@@ -47,6 +47,10 @@ internal object WearDeviceStatusReporter {
             val now = System.currentTimeMillis()
 
             val request = PutDataMapRequest.create(SyncPaths.WATCH_STATUS).apply {
+                dataMap.putString(SyncDataKeys.ID, "watch-status")
+                dataMap.putString(SyncDataKeys.SOURCE, DeviceSource.WATCH.wireValue)
+                dataMap.putLong(SyncDataKeys.TS, now)
+                dataMap.putLong(SyncDataKeys.REVISION, now)
                 dataMap.putLong(SyncDataKeys.WATCH_STATUS_PUBLISHED_AT, now)
                 dataMap.putInt(SyncDataKeys.WATCH_BATTERY_PERCENT, batteryPercent)
                 dataMap.putBoolean(SyncDataKeys.WATCH_IS_CHARGING, charging)

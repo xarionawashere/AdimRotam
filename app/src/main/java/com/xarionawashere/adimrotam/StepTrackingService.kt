@@ -31,6 +31,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Process
 import android.os.SystemClock
+import android.util.Log
 import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import java.util.Locale
@@ -93,6 +94,25 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_RESTORE_SERVICE
         val activeAtRestart = store.getActiveWorkout()
+
+        // A watch-owned workout is controlled by the watch service, not by mutating its phone mirror.
+        // Forward phone UI pause/resume/finish to the owning watch and leave the mirror untouched until ACK/state returns.
+        val watchSessionId = activeAtRestart?.wearWorkoutId?.takeIf { it.isNotBlank() }
+        val remoteCommand = when (action) {
+            ACTION_START_WORKOUT -> if (activeAtRestart?.isPaused == true) "RESUME" else "START"
+            ACTION_PAUSE_WORKOUT -> "PAUSE"
+            ACTION_RESUME_WORKOUT -> "RESUME"
+            ACTION_FINISH_WORKOUT -> "FINISH"
+            else -> null
+        }
+        if (watchSessionId != null && remoteCommand != null) {
+            updateForegroundNotification(isWorkout = true)
+            if (store.isTrackingEnabled()) ensureStepSensorsRegistered()
+            PhoneDataLayerSync.sendWorkoutCommand(applicationContext, watchSessionId, remoteCommand)
+            Log.i(TAG, "WATCH_COMMAND_REQUESTED session=$watchSessionId command=$remoteCommand")
+            broadcastDataChanged()
+            return START_STICKY
+        }
 
         if (intent == null && !store.isTrackingEnabled() &&
             (activeAtRestart == null || activeAtRestart.isPaused)
@@ -607,6 +627,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     }
 
     companion object {
+        private const val TAG = "StepTrackingService"
         const val ACTION_ENABLE_TRACKING = "com.xarionawashere.adimrotam.ENABLE_TRACKING"
         const val ACTION_RESTORE_SERVICE = "com.xarionawashere.adimrotam.RESTORE_SERVICE"
         const val ACTION_DISABLE_TRACKING = "com.xarionawashere.adimrotam.DISABLE_TRACKING"

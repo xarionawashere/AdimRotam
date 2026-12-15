@@ -69,7 +69,7 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 import kotlinx.coroutines.delay
@@ -214,7 +214,7 @@ class MainActivity : ComponentActivity() {
                         store.setDailyGoal((dailyGoal + change).coerceIn(
                             WearLocalStore.MIN_DAILY_GOAL, WearLocalStore.MAX_DAILY_GOAL
                         ))
-                        WearDataLayerSync.publishSettings(this, store.getSharedSettings())
+                        WearDataLayerSync.publishDailyGoal(this, store.getDailyGoalSnapshot())
                         WearDeviceStatusReporter.publish(this, store)
                         refreshFromStore()
                     },
@@ -229,33 +229,49 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onTogglePause = {
-                        val action = if (walkSession.paused) {
-                            WearWorkoutTrackingService.ACTION_RESUME
-                        } else {
-                            WearWorkoutTrackingService.ACTION_PAUSE
-                        }
-                        runCatching {
-                            ContextCompat.startForegroundService(
-                                this,
-                                Intent(this, WearWorkoutTrackingService::class.java).setAction(action)
+                        val remotePhoneWalk = walkSession.remoteWorkout
+                            ?.takeIf { it.source == DeviceSource.PHONE && it.status == "IN_PROGRESS" }
+                        if (!walkSession.active && remotePhoneWalk != null) {
+                            WearDataLayerSync.sendWorkoutCommand(
+                                applicationContext, remotePhoneWalk.id,
+                                if (remotePhoneWalk.paused) "RESUME" else "PAUSE"
                             )
-                        }.onFailure { error ->
-                            Log.e(TAG, "Could not change Health Services walking state.", error)
+                        } else {
+                            val action = if (walkSession.paused) {
+                                WearWorkoutTrackingService.ACTION_RESUME
+                            } else {
+                                WearWorkoutTrackingService.ACTION_PAUSE
+                            }
+                            runCatching {
+                                ContextCompat.startForegroundService(
+                                    this,
+                                    Intent(this, WearWorkoutTrackingService::class.java).setAction(action)
+                                )
+                            }.onFailure { error ->
+                                Log.e(TAG, "Could not change Health Services walking state.", error)
+                            }
                         }
                         refreshFromStore()
                     },
                     onFinishWalk = {
-                        // Let the service drain the final Health Services update and persist the
-                        // completed record before marking the session finished in the UI store.
-                        runCatching {
-                            ContextCompat.startForegroundService(
-                                this,
-                                Intent(this, WearWorkoutTrackingService::class.java)
-                                    .setAction(WearWorkoutTrackingService.ACTION_FINISH)
+                        val remotePhoneWalk = walkSession.remoteWorkout
+                            ?.takeIf { it.source == DeviceSource.PHONE && it.status == "IN_PROGRESS" }
+                        if (!walkSession.active && remotePhoneWalk != null) {
+                            WearDataLayerSync.sendWorkoutCommand(
+                                applicationContext, remotePhoneWalk.id, "FINISH"
                             )
-                        }.onFailure { error ->
-                            Log.e(TAG, "Could not finish Health Services walking session.", error)
-                            walkStore.finish(todayWatchSteps)
+                        } else {
+                            // Let Health Services drain the final sample before saving the watch-owned record.
+                            runCatching {
+                                ContextCompat.startForegroundService(
+                                    this,
+                                    Intent(this, WearWorkoutTrackingService::class.java)
+                                        .setAction(WearWorkoutTrackingService.ACTION_FINISH)
+                                )
+                            }.onFailure { error ->
+                                Log.e(TAG, "Could not finish Health Services walking session.", error)
+                                walkStore.finish(todayWatchSteps)
+                            }
                         }
                         refreshFromStore()
                     },
@@ -333,15 +349,18 @@ class MainActivity : ComponentActivity() {
                             // Recover durable ACKs that arrived while the watch app/process was not active.
                             path.startsWith(SyncPaths.ACK + "/") -> {
                                 val data = DataMapItem.fromDataItem(item).dataMap
-                                val syncId = data.getString(SyncDataKeys.SYNC_ID)
+                                val syncId = data.getString(SyncDataKeys.COMMAND_ID)
                                     ?.takeIf { it.isNotBlank() }
                                     ?: data.getString(SyncDataKeys.ID)?.takeIf { it.isNotBlank() }
                                 if (syncId != null) {
-                                    WearDataLayerSync.acknowledgeSyncItem(applicationContext, syncId, item.uri)
+                                    WearDataLayerSync.handleCommandAck(
+                                        applicationContext, syncId, data.getBoolean("accepted", true),
+                                        data.getString("message").orEmpty(), item.uri
+                                    )
                                     Log.i(TAG, "DL_ACK_REPLAYED syncId=$syncId path=$path")
                                 }
                             }
-                            path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
+                            path == SyncPaths.DAILY_GOAL -> {
                                 applyPhoneSettings(DataMapItem.fromDataItem(item).dataMap, "resume")
                             }
                         }
@@ -360,25 +379,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyPhoneSettings(data: DataMap, origin: String) {
-        val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY))
+        val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE))
         if (source != DeviceSource.PHONE) return
 
-        val local = store.getSharedSettings()
-        val incoming = SharedSettings(
+        val local = store.getDailyGoalSnapshot()
+        val incoming = DailyGoalSnapshot(
             dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
             updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
-            updatedBy = source,
-            autoWalkEnabled = if (data.containsKey(SyncDataKeys.AUTO_WALK_ENABLED))
-                data.getBoolean(SyncDataKeys.AUTO_WALK_ENABLED) else local.autoWalkEnabled,
-            voiceCoachEnabled = if (data.containsKey(SyncDataKeys.VOICE_COACH_ENABLED))
-                data.getBoolean(SyncDataKeys.VOICE_COACH_ENABLED) else local.voiceCoachEnabled,
-            profileAge = if (data.containsKey(SyncDataKeys.PROFILE_AGE))
-                data.getInt(SyncDataKeys.PROFILE_AGE) else local.profileAge
+            updatedBy = source
         )
         if (!incoming.isValid()) return
 
-        val changed = store.applySharedSettings(incoming)
-        val current = store.getSharedSettings()
+        val changed = store.applyDailyGoalSnapshot(incoming)
+        val current = store.getDailyGoalSnapshot()
         if (changed) {
             getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
                 .putLong("last_remote_sync", System.currentTimeMillis()).apply()
@@ -388,7 +401,7 @@ class MainActivity : ComponentActivity() {
         } else if (current.isValid() && current.updatedBy == DeviceSource.WATCH &&
             current.isNewerThan(incoming)
         ) {
-            WearDataLayerSync.publishSettings(applicationContext, current)
+            WearDataLayerSync.publishDailyGoal(applicationContext, current)
         }
     }
 
@@ -420,6 +433,7 @@ class MainActivity : ComponentActivity() {
             Wearable.getNodeClient(applicationContext).connectedNodes
                 .addOnSuccessListener { nodes: List<Node> ->
                     val connected = nodes.isNotEmpty()
+                    WearDataLayerSync.publishLinkStatus(applicationContext, connected, if (connected) "connected" else "disconnected")
                     val wasConnected = previousConnection
                     phoneConnected = connected
                     phoneNodeName = nodes.firstOrNull()?.displayName
@@ -437,12 +451,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 .addOnFailureListener { error ->
+                    WearDataLayerSync.publishLinkStatus(applicationContext, false, "node_query_failed")
                     phoneConnected = false
                     phoneNodeName = null
                     previousConnection = false
                     Log.w(TAG, "Could not query connected Wear nodes.", error)
                 }
         }.onFailure { error ->
+            WearDataLayerSync.publishLinkStatus(applicationContext, false, "node_query_failed")
             phoneConnected = false
             phoneNodeName = null
             previousConnection = false
@@ -677,9 +693,24 @@ private fun WalkPage(
     onFinish: () -> Unit,
     onOpenWorld: () -> Unit
 ) {
-    val workoutSteps = if (walk.active) (watchRawSteps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
-    val seconds = if (walk.active) elapsedSeconds else walk.lastDurationSeconds
-    val distanceKm = workoutSteps * 0.75 / 1_000.0
+    val remotePhoneWalk = walk.remoteWorkout?.takeIf { it.source == DeviceSource.PHONE }
+    val remoteActive = remotePhoneWalk?.status == "IN_PROGRESS"
+    val displayedActive = walk.active || remoteActive
+    val displayedPaused = if (walk.active) walk.paused else remotePhoneWalk?.paused == true
+    val workoutSteps = when {
+        walk.active -> (watchRawSteps - walk.startSteps).coerceAtLeast(0)
+        remotePhoneWalk != null -> remotePhoneWalk.steps
+        else -> walk.lastSteps
+    }
+    val seconds = when {
+        walk.active -> elapsedSeconds
+        remotePhoneWalk != null -> remotePhoneWalk.durationSeconds
+        else -> walk.lastDurationSeconds
+    }
+    val distanceKm = when {
+        remotePhoneWalk != null -> remotePhoneWalk.distanceMeters / 1_000.0
+        else -> workoutSteps * 0.75 / 1_000.0
+    }
     val pace = if (distanceKm >= 0.05) seconds / distanceKm / 60.0 else null
 
     Column(
@@ -689,7 +720,7 @@ private fun WalkPage(
         Text("AKTİF YÜRÜYÜŞ", fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold, color = WearTeal)
         Spacer(Modifier.height(5.dp))
         Text(
-            if (walk.active && walk.paused) "Duraklatıldı" else if (walk.active) "Yürüyüş sürüyor" else "Harekete hazır mısın?",
+            if (displayedActive && displayedPaused) "Duraklatıldı" else if (displayedActive) "Yürüyüş sürüyor" else "Harekete hazır mısın?",
             fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White
         )
         Spacer(Modifier.height(5.dp))
@@ -708,19 +739,21 @@ private fun WalkPage(
             Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(10.dp))
-        if (!walk.active) {
+        if (!displayedActive) {
             if (!ambient) {
                 Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(44.dp)) {
                     Text("▶  Yürüyüşe başla", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            if (walk.lastDurationSeconds > 0L) {
+            val lastSteps = remotePhoneWalk?.steps ?: walk.lastSteps
+            val lastDuration = remotePhoneWalk?.durationSeconds ?: walk.lastDurationSeconds
+            if (lastDuration > 0L) {
                 Spacer(Modifier.height(5.dp))
-                Text("Son yürüyüş: ${formatCount(walk.lastSteps)} adım", fontSize = 10.sp, color = WearMuted)
+                Text("Son yürüyüş: ${formatCount(lastSteps)} adım", fontSize = 10.sp, color = WearMuted)
             }
         } else if (!ambient) {
             Button(onClick = onPause, modifier = Modifier.fillMaxWidth().height(41.dp)) {
-                Text(if (walk.paused) "▶  Devam et" else "Ⅱ  Duraklat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(if (displayedPaused) "▶  Devam et" else "Ⅱ  Duraklat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(5.dp))
             Button(onClick = onFinish, modifier = Modifier.fillMaxWidth().height(39.dp)) {

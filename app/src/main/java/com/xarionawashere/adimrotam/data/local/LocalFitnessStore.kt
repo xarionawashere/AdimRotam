@@ -8,12 +8,13 @@ import com.xarionawashere.adimrotam.PhoneDataLayerSync
 import com.xarionawashere.adimrotam.StepWidgetProvider
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.model.LocalSettings
+import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
+import com.xarionawashere.adimrotam.shared.sync.StepSummaryPolicy
 import java.time.Instant
 import java.time.ZoneId
-import kotlin.math.roundToInt
 
 import android.content.ContentValues
 import android.content.Context
@@ -95,8 +96,6 @@ internal class LocalFitnessStore(context: Context) :
         db.execSQL("CREATE INDEX index_track_points_workout_time ON track_points(workout_id, timestamp)")
         createFeatureTables(db)
         createStepSamplesTable(db)
-        // A fresh database has no legacy daily-step totals to protect. Leave the sync cutoff
-        // unset so samples already collected by the watch today can be imported on first launch.
     }
 
     private fun createFeatureTables(db: SQLiteDatabase) {
@@ -166,12 +165,7 @@ internal class LocalFitnessStore(context: Context) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Version 1 remains intact; version 2 adds routes/heart rate; version 3 adds step intervals.
         if (oldVersion < 2) createFeatureTables(db)
-        if (oldVersion < 3) {
-            createStepSamplesTable(db)
-            if (!preferences.contains(KEY_STEP_SYNC_CUTOFF_MILLIS)) {
-                preferences.edit().putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, System.currentTimeMillis()).apply()
-            }
-        }
+        if (oldVersion < 3) createStepSamplesTable(db)
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE workouts ADD COLUMN wear_workout_id TEXT")
             db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_workouts_wear_workout_id ON workouts(wear_workout_id)")
@@ -193,12 +187,55 @@ internal class LocalFitnessStore(context: Context) :
     }.getOrDefault("—")
 
     override fun getStepsForDay(dayKey: String): Int {
+        val local = getStoredStepsForDay(dayKey)
+        val peerWatch = preferences.getInt(KEY_REMOTE_WATCH_STEPS_PREFIX + dayKey, -1)
+            .takeIf { it >= 0 } ?: return local
+        // Daily totals are latest-value snapshots, not deltas: max prevents replay/overlap double-counting.
+        return StepSummaryPolicy.mergedCount(local, peerWatch)
+    }
+
+    /** Local phone-owned daily total, used when publishing the phone's own step snapshot. */
+    fun getLocalStepsForDay(dayKey: String): Int {
+        val storedTotal = getStoredStepsForDay(dayKey)
+        val zone = ZoneId.systemDefault()
+        val date = runCatching { LocalDate.parse(dayKey) }.getOrNull() ?: return storedTotal
+        val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val allSamples = samplesForDay(readableDatabase, start, end)
+        val allMerged = StepSampleMerger.totalForRange(allSamples, start, end)
+        val phoneSamples = allSamples.filter { it.deviceSource == DeviceSource.PHONE }
+        val phoneMerged = StepSampleMerger.totalForRange(phoneSamples, start, end)
+        val legacyBaseline = (storedTotal - allMerged).coerceAtLeast(0)
+        return (legacyBaseline + phoneMerged).coerceIn(0, Int.MAX_VALUE)
+    }
+
+    /** Apply one day-scoped remote watch summary if it has a newer revision. */
+    fun applyRemoteWatchStepSummary(dayKey: String, steps: Int, revision: Long): Boolean {
+        if (runCatching { LocalDate.parse(dayKey) }.isFailure || steps < 0 || revision <= 0L) return false
+        val revisionKey = KEY_REMOTE_WATCH_REVISION_PREFIX + dayKey
+        val previousRevision = preferences.getLong(revisionKey, 0L)
+        if (!StepSummaryPolicy.shouldApply(revision, previousRevision, steps)) return false
+        preferences.edit()
+            .putInt(KEY_REMOTE_WATCH_STEPS_PREFIX + dayKey, steps)
+            .putLong(revisionKey, revision)
+            .apply()
+        StepWidgetProvider.refreshAll(appContext)
+        return true
+    }
+
+    private fun getStoredStepsForDay(dayKey: String): Int =
         readableDatabase.rawQuery(
             "SELECT steps FROM daily_steps WHERE day_key = ? LIMIT 1",
             arrayOf(dayKey)
-        ).use { cursor ->
-            return if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0
-        }
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0 }
+
+    private fun samplesForDay(db: SQLiteDatabase, start: Long, end: Long): List<StepSampleWindow> {
+        val samples = mutableListOf<StepSampleWindow>()
+        db.query(
+            "step_samples", null, "end_time > ? AND start_time < ?",
+            arrayOf(start.toString(), end.toString()), null, null, "start_time ASC"
+        ).use { cursor -> while (cursor.moveToNext()) samples += cursor.toStepSample() }
+        return samples
     }
 
     fun addSteps(dayKey: String, delta: Int) {
@@ -243,13 +280,13 @@ internal class LocalFitnessStore(context: Context) :
         val normalized = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
         if (normalized == getDailyGoal()) return
         preferences.edit().putInt(KEY_DAILY_GOAL, normalized).apply()
-        publishChangedSharedSettings()
+        publishChangedDailyGoal()
         // A changed target affects the widget even when no new step event arrives.
         StepWidgetProvider.refreshAll(appContext)
     }
 
-    /** Returns all cross-device preferences under one last-writer-wins revision. */
-    fun getDailyGoalSettings(): SharedSettings {
+    /** Returns the local settings; only the daily-goal projection is shared with Wear. */
+    override fun getLocalSettings(): LocalSettings {
         val currentGoal = getDailyGoal()
         val storedUpdatedAt = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, -1L)
         val source = DeviceSource.fromWireValue(preferences.getString(KEY_DAILY_GOAL_UPDATED_BY, null))
@@ -259,7 +296,7 @@ internal class LocalFitnessStore(context: Context) :
             // actual edit received from the paired watch.
             preferences.edit().putLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
                 .putString(KEY_DAILY_GOAL_UPDATED_BY, source.wireValue).apply()
-            return SharedSettings(
+            return LocalSettings(
                 dailyGoal = currentGoal,
                 updatedAtMillis = 0L,
                 updatedBy = source,
@@ -268,7 +305,7 @@ internal class LocalFitnessStore(context: Context) :
                 profileAge = getProfileAge()
             )
         }
-        return SharedSettings(
+        return LocalSettings(
             dailyGoal = currentGoal,
             updatedAtMillis = storedUpdatedAt,
             updatedBy = source,
@@ -278,34 +315,32 @@ internal class LocalFitnessStore(context: Context) :
         )
     }
 
-    override fun getSharedSettings(): SharedSettings = getDailyGoalSettings()
-
-    private fun publishChangedSharedSettings() {
+    private fun publishChangedDailyGoal() {
         val lastRevision = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
         val revision = maxOf(System.currentTimeMillis(), lastRevision + 1L)
         preferences.edit()
             .putLong(KEY_DAILY_GOAL_UPDATED_AT, revision)
             .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
             .apply()
-        PhoneDataLayerSync.publishSettings(appContext, getDailyGoalSettings())
+        PhoneDataLayerSync.publishDailyGoal(appContext, getDailyGoalSnapshot())
     }
 
     /** Applies all shared preferences from one revision without echoing it. */
-    fun applySyncedDailyGoal(settings: SharedSettings): Boolean {
+    fun getDailyGoalSnapshot(): DailyGoalSnapshot {
+        val local = getLocalSettings()
+        // Revision 1 is the deterministic baseline for a never-edited local goal.
+        return DailyGoalSnapshot(local.dailyGoal, maxOf(1L, local.updatedAtMillis), local.updatedBy)
+    }
+
+    fun applySyncedDailyGoal(settings: DailyGoalSnapshot): Boolean {
         if (!settings.isValid()) return false
-        val local = getDailyGoalSettings()
+        val local = getDailyGoalSnapshot()
         if (!settings.isNewerThan(local)) return false
-        val editor = preferences.edit()
+        preferences.edit()
             .putInt(KEY_DAILY_GOAL, settings.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
             .putLong(KEY_DAILY_GOAL_UPDATED_AT, settings.updatedAtMillis)
             .putString(KEY_DAILY_GOAL_UPDATED_BY, settings.updatedBy.wireValue)
-            .putBoolean(KEY_AUTO_WALK, settings.autoWalkEnabled)
-            .putBoolean(KEY_VOICE_COACH, settings.voiceCoachEnabled)
-            .putInt(KEY_PROFILE_AGE, settings.profileAge.coerceIn(0, 110))
-        if (!settings.autoWalkEnabled) {
-            editor.remove(KEY_AUTO_WINDOW_START).remove(KEY_AUTO_WINDOW_STEPS)
-        }
-        editor.apply()
+            .apply()
         StepWidgetProvider.refreshAll(appContext)
         return true
     }
@@ -346,35 +381,6 @@ internal class LocalFitnessStore(context: Context) :
             db.setTransactionSuccessful()
             return true
         } finally { db.endTransaction() }
-    }
-
-    /** Avoids adding pre-migration watch intervals already represented by the phone's legacy totals. */
-    fun normalizeIncomingStepSample(sample: StepSampleWindow): StepSampleWindow? {
-        if (!sample.isValid() || sample.stepCount <= 0) return null
-        val cutoff = preferences.getLong(KEY_STEP_SYNC_CUTOFF_MILLIS, 0L)
-        if (cutoff <= 0L || sample.deviceSource == DeviceSource.PHONE || sample.startTimeMillis >= cutoff) return sample
-
-        // On an upgraded install, an old phone daily_steps total may already include this
-        // day's activity. Backfill same-day watch data only when the current total is fully
-        // explained by interval samples and therefore has no legacy phone-only baseline.
-        val zone = ZoneId.systemDefault()
-        val sampleDayKey = Instant.ofEpochMilli(sample.startTimeMillis).atZone(zone).toLocalDate().toString()
-        val legacyBaselineSteps = (
-            getStepsForDay(sampleDayKey) - mergedStepsForDay(readableDatabase, sampleDayKey)
-        ).coerceAtLeast(0)
-        if (StepSampleImportPolicy.shouldBackfillSameDaySampleBeforeCutoff(
-                sample.startTimeMillis, cutoff, legacyBaselineSteps, zone
-            )
-        ) return sample
-
-        if (sample.endTimeMillis <= cutoff) return null
-        val duration = sample.endTimeMillis - sample.startTimeMillis
-        if (duration <= 0L) return null
-        val clipped = (sample.stepCount.toDouble() * (sample.endTimeMillis - cutoff).toDouble() /
-            duration.toDouble()).roundToInt()
-        if (clipped <= 0) return null
-        return StepSampleWindow.fromInterval(sample.deviceSource, cutoff, sample.endTimeMillis, clipped,
-            sample.watchOnBody, sample.updatedAtMillis)
     }
 
     fun getStepSamples(source: DeviceSource, sinceMillis: Long): List<StepSampleWindow> {
@@ -859,14 +865,12 @@ internal class LocalFitnessStore(context: Context) :
             .remove(KEY_AUTO_WINDOW_START)
             .remove(KEY_AUTO_WINDOW_STEPS)
             .apply()
-        publishChangedSharedSettings()
     }
 
     override fun isVoiceCoachEnabled(): Boolean = preferences.getBoolean(KEY_VOICE_COACH, false)
     override fun setVoiceCoachEnabled(enabled: Boolean) {
         if (isVoiceCoachEnabled() == enabled) return
         preferences.edit().putBoolean(KEY_VOICE_COACH, enabled).apply()
-        publishChangedSharedSettings()
     }
 
     override fun getProfileAge(): Int = preferences.getInt(KEY_PROFILE_AGE, 0).coerceIn(0, 110)
@@ -874,7 +878,6 @@ internal class LocalFitnessStore(context: Context) :
         val normalized = age.coerceIn(0, 110)
         if (getProfileAge() == normalized) return
         preferences.edit().putInt(KEY_PROFILE_AGE, normalized).apply()
-        publishChangedSharedSettings()
     }
 
     /** Returns true once a conservative step-cadence threshold suggests a new walk. */
@@ -1039,14 +1042,13 @@ internal class LocalFitnessStore(context: Context) :
             .putBoolean(KEY_AUTO_WALK, settings.getBoolean(KEY_AUTO_WALK))
             .putBoolean(KEY_VOICE_COACH, settings.getBoolean(KEY_VOICE_COACH))
             .putInt(KEY_PROFILE_AGE, restoredAge)
-            .putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, now)
             .putBoolean(KEY_TRACKING_ENABLED, false)
             .remove(KEY_LAST_RAW_STEPS)
             .remove(KEY_LAST_RAW_DAY)
             .apply()
 
         // A restored phone goal is a new local edit and must be reconciled with the watch.
-        PhoneDataLayerSync.publishSettings(appContext, getDailyGoalSettings())
+        PhoneDataLayerSync.publishDailyGoal(appContext, getDailyGoalSnapshot())
     }
 
     private fun validateBackupRowSemantics(table: String, row: JSONObject, rowIndex: Int) {
@@ -1207,7 +1209,8 @@ internal class LocalFitnessStore(context: Context) :
         private const val KEY_DAILY_GOAL = "daily_step_goal"
         private const val KEY_DAILY_GOAL_UPDATED_AT = "daily_step_goal_updated_at"
         private const val KEY_DAILY_GOAL_UPDATED_BY = "daily_step_goal_updated_by"
-        private const val KEY_STEP_SYNC_CUTOFF_MILLIS = "wear_sync_cutoff_millis"
+        private const val KEY_REMOTE_WATCH_STEPS_PREFIX = "remote_watch_steps:"
+        private const val KEY_REMOTE_WATCH_REVISION_PREFIX = "remote_watch_revision:"
         private const val MAX_STEP_SAMPLE_DURATION_MILLIS = 24L * 60L * 60L * 1000L
         private const val KEY_TRACKING_ENABLED = "tracking_enabled"
         private const val KEY_LAST_RAW_STEPS = "last_raw_step_counter"

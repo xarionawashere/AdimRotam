@@ -88,12 +88,12 @@ import com.xarionawashere.adimrotam.ui.route.OpenWorldScreen
 import com.xarionawashere.adimrotam.ui.history.StepStatisticsSection
 import com.xarionawashere.adimrotam.ui.watch.PhoneWatchStatusScreen
 import com.xarionawashere.adimrotam.StepWidgetProvider
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.model.LocalSettings
 
 internal data class DashboardSnapshot(
     val steps: Int,
     val goal: Int,
-    val sharedSettings: SharedSettings,
+    val localSettings: LocalSettings,
     val trackingEnabled: Boolean,
     val activeWorkout: WorkoutSummary?,
     val recentWorkouts: List<WorkoutSummary>,
@@ -123,7 +123,7 @@ internal fun AdimRotamApp(
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var steps by remember { mutableStateOf(0) }
     var goal by remember { mutableStateOf(store.getDailyGoal()) }
-    var sharedSettings by remember { mutableStateOf(store.getSharedSettings()) }
+    var localSettings by remember { mutableStateOf(store.getLocalSettings()) }
     var trackingEnabled by remember { mutableStateOf(store.isTrackingEnabled()) }
     var activeWorkout by remember { mutableStateOf<WorkoutSummary?>(null) }
     var recentWorkouts by remember { mutableStateOf(emptyList<WorkoutSummary>()) }
@@ -141,7 +141,7 @@ internal fun AdimRotamApp(
                 DashboardSnapshot(
                     steps = store.getStepsForDay(),
                     goal = store.getDailyGoal(),
-                    sharedSettings = store.getSharedSettings(),
+                    localSettings = store.getLocalSettings(),
                     trackingEnabled = store.isTrackingEnabled(),
                     activeWorkout = active,
                     recentWorkouts = store.getRecentWorkouts(200),
@@ -154,7 +154,7 @@ internal fun AdimRotamApp(
             }
             steps = snapshot.steps
             goal = snapshot.goal
-            sharedSettings = snapshot.sharedSettings
+            localSettings = snapshot.localSettings
             trackingEnabled = snapshot.trackingEnabled
             activeWorkout = snapshot.activeWorkout
             recentWorkouts = snapshot.recentWorkouts

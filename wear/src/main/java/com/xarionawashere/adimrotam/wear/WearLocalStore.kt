@@ -6,20 +6,14 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.model.LocalSettings
+import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
+import com.xarionawashere.adimrotam.shared.sync.StepSummaryPolicy
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-
-internal data class PendingSyncItem(
-    val id: String,
-    val kind: String,
-    val payloadJson: String,
-    val attemptCount: Int,
-    val lastAttemptAtMillis: Long
-)
 
 /** Watch-owned SQLite store; samples survive phone disconnection and are replayed when connected. */
 internal class WearLocalStore(context: Context) :
@@ -59,8 +53,7 @@ internal class WearLocalStore(context: Context) :
         putSetting(db, KEY_HEALTH_STATUS, STATUS_NEEDS_PERMISSION, System.currentTimeMillis(), DeviceSource.WATCH)
         db.execSQL("CREATE INDEX index_step_samples_range ON step_samples(start_time, end_time)")
         db.execSQL("CREATE INDEX index_step_samples_source_time ON step_samples(source, start_time)")
-        createWorkoutOutboxTable(db)
-        createSyncOutboxTable(db)
+        createWorkoutHistoryTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -71,16 +64,32 @@ internal class WearLocalStore(context: Context) :
                     "AND CAST(value AS INTEGER) = $DEFAULT_DAILY_GOAL"
             )
         }
-        if (oldVersion < 3) createWorkoutOutboxTable(db)
-        if (oldVersion < 4) createSyncOutboxTable(db)
+        if (oldVersion < 3) createWorkoutHistoryTable(db)
+        if (oldVersion < 5) {
+            createWorkoutHistoryTable(db)
+            val hasLegacyHistory = db.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='watch_workout_outbox' LIMIT 1",
+                null
+            ).use { it.moveToFirst() }
+            if (hasLegacyHistory) {
+                db.execSQL(
+                    "INSERT OR IGNORE INTO watch_workout_history " +
+                        "(id, source, started_at, ended_at, duration_seconds, distance_meters, steps, calories, status, updated_at) " +
+                        "SELECT id, source, started_at, ended_at, duration_seconds, distance_meters, steps, calories, status, updated_at " +
+                        "FROM watch_workout_outbox"
+                )
+            }
+            db.execSQL("DROP TABLE IF EXISTS watch_workout_outbox")
+            db.execSQL("DROP TABLE IF EXISTS sync_outbox")
+        }
         if (newVersion > DATABASE_VERSION) {
             throw IllegalStateException("Missing Wear local-store migration from $oldVersion to $newVersion")
         }
     }
 
-    private fun createWorkoutOutboxTable(db: SQLiteDatabase) {
+    private fun createWorkoutHistoryTable(db: SQLiteDatabase) {
         db.execSQL("""
-            CREATE TABLE IF NOT EXISTS watch_workout_outbox (
+            CREATE TABLE IF NOT EXISTS watch_workout_history (
                 id TEXT PRIMARY KEY NOT NULL,
                 source TEXT NOT NULL,
                 started_at INTEGER NOT NULL,
@@ -113,14 +122,14 @@ internal class WearLocalStore(context: Context) :
             put("updated_at", record.updatedAtMillis)
         }
         return writableDatabase.insertWithOnConflict(
-            "watch_workout_outbox", null, values, SQLiteDatabase.CONFLICT_IGNORE
+            "watch_workout_history", null, values, SQLiteDatabase.CONFLICT_IGNORE
         ) != -1L
     }
 
     fun getWorkoutRecords(): List<SharedWorkoutRecord> {
         val result = mutableListOf<SharedWorkoutRecord>()
         readableDatabase.query(
-            "watch_workout_outbox", null, null, null, null, null, "started_at ASC"
+            "watch_workout_history", null, null, null, null, null, "started_at ASC"
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 result += SharedWorkoutRecord(
@@ -140,79 +149,6 @@ internal class WearLocalStore(context: Context) :
             }
         }
         return result
-    }
-
-    /** Queue an outbound item until the phone explicitly acknowledges application. */
-    fun enqueueSyncItem(id: String, kind: String, payloadJson: String): Boolean {
-        if (id.isBlank() || payloadJson.isBlank() || kind !in SYNC_KINDS) return false
-        val values = ContentValues().apply {
-            put("id", id)
-            put("kind", kind)
-            put("payload_json", payloadJson)
-            put("created_at", System.currentTimeMillis())
-            put("attempt_count", 0)
-            put("last_attempt_at", 0L)
-        }
-        return writableDatabase.insertWithOnConflict(
-            "sync_outbox", null, values, SQLiteDatabase.CONFLICT_IGNORE
-        ) != -1L
-    }
-
-    fun getPendingSyncItems(limit: Int = 50): List<PendingSyncItem> {
-        val result = mutableListOf<PendingSyncItem>()
-        readableDatabase.query(
-            "sync_outbox",
-            arrayOf("id", "kind", "payload_json", "attempt_count", "last_attempt_at"),
-            null, null, null, null, "last_attempt_at ASC, created_at ASC",
-            limit.coerceIn(1, 500).toString()
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                result += PendingSyncItem(
-                    id = cursor.getString(cursor.getColumnIndexOrThrow("id")),
-                    kind = cursor.getString(cursor.getColumnIndexOrThrow("kind")),
-                    payloadJson = cursor.getString(cursor.getColumnIndexOrThrow("payload_json")),
-                    attemptCount = cursor.getInt(cursor.getColumnIndexOrThrow("attempt_count")),
-                    lastAttemptAtMillis = cursor.getLong(cursor.getColumnIndexOrThrow("last_attempt_at"))
-                )
-            }
-        }
-        return result
-    }
-
-    fun pendingSyncCount(): Int =
-        readableDatabase.rawQuery("SELECT COUNT(*) FROM sync_outbox", null).use { cursor ->
-            if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0
-        }
-
-    fun markSyncItemAttempted(id: String, atMillis: Long = System.currentTimeMillis()) {
-        writableDatabase.execSQL(
-            "UPDATE sync_outbox SET attempt_count = attempt_count + 1, last_attempt_at = ? WHERE id = ?",
-            arrayOf<Any>(atMillis, id)
-        )
-    }
-
-    fun acknowledgeSyncItem(id: String): Boolean =
-        writableDatabase.delete("sync_outbox", "id = ?", arrayOf(id)) > 0
-
-    /** Force a retained outbox replay immediately after a confirmed reconnect/resume. */
-    fun resetPendingSyncAttempts() {
-        writableDatabase.execSQL(
-            "UPDATE sync_outbox SET attempt_count = 0, last_attempt_at = 0"
-        )
-    }
-
-    private fun createSyncOutboxTable(db: SQLiteDatabase) {
-        db.execSQL("""
-            CREATE TABLE IF NOT EXISTS sync_outbox (
-                id TEXT PRIMARY KEY NOT NULL,
-                kind TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                created_at INTEGER NOT NULL,
-                attempt_count INTEGER NOT NULL DEFAULT 0,
-                last_attempt_at INTEGER NOT NULL DEFAULT 0
-            )
-        """.trimIndent())
-        db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_outbox_retry ON sync_outbox(last_attempt_at, created_at)")
     }
 
     fun hasStepSample(id: String): Boolean =
@@ -271,91 +207,130 @@ internal class WearLocalStore(context: Context) :
         )
     }
 
+    /** Step samples from both devices are merged locally; the daily snapshot is a reconnect fallback. */
     fun getStepsForDay(dayKey: String): Int =
-        readableDatabase.rawQuery("SELECT steps FROM daily_steps WHERE day_key = ? LIMIT 1",
-            arrayOf(dayKey)).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0 }
+        StepSummaryPolicy.mergedCount(getStoredStepsForDay(dayKey), getSetting(REMOTE_PHONE_STEPS_PREFIX + dayKey)?.toIntOrNull())
+
+    private fun getStoredStepsForDay(dayKey: String): Int =
+        readableDatabase.rawQuery(
+            "SELECT steps FROM daily_steps WHERE day_key = ? LIMIT 1", arrayOf(dayKey)
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0 }
+
+    fun applyPhoneStepSummary(dayKey: String, steps: Int, revision: Long): Boolean {
+        if (runCatching { LocalDate.parse(dayKey) }.isFailure || steps < 0 || revision <= 0L) return false
+        val key = REMOTE_PHONE_STEPS_PREFIX + dayKey
+        val oldRevision = getSettingUpdatedAt(key)
+        if (!StepSummaryPolicy.shouldApply(revision, oldRevision, steps)) return false
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            putSetting(db, key, steps.toString(), revision, DeviceSource.PHONE)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        return true
+    }
+
+    /** The watch's own count excludes any phone summary received over Data Layer. */
+    fun getLocalWatchStepsForDay(dayKey: String): Int {
+        val storedTotal = getStoredStepsForDay(dayKey)
+        val date = runCatching { LocalDate.parse(dayKey) }.getOrNull() ?: return storedTotal
+        val zone = ZoneId.systemDefault()
+        val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val all = samplesForDay(readableDatabase, start, end, null)
+        val watch = samplesForDay(readableDatabase, start, end, DeviceSource.WATCH)
+        val legacyBaseline = (storedTotal - StepSampleMerger.totalForRange(all, start, end)).coerceAtLeast(0)
+        return (legacyBaseline + StepSampleMerger.totalForRange(watch, start, end))
+            .coerceIn(0, Int.MAX_VALUE)
+    }
+
+    private fun samplesForDay(
+        db: SQLiteDatabase,
+        start: Long,
+        end: Long,
+        source: DeviceSource?
+    ): List<StepSampleWindow> {
+        val result = mutableListOf<StepSampleWindow>()
+        val selection = if (source == null) "end_time > ? AND start_time < ?"
+            else "source = ? AND end_time > ? AND start_time < ?"
+        val args = if (source == null) arrayOf(start.toString(), end.toString())
+            else arrayOf(source.wireValue, start.toString(), end.toString())
+        db.query("step_samples", null, selection, args, null, null, "start_time ASC").use { cursor ->
+            while (cursor.moveToNext()) result += cursor.toStepSample()
+        }
+        return result
+    }
+
+    private fun getSettingUpdatedAt(key: String): Long =
+        readableDatabase.rawQuery("SELECT updated_at FROM settings WHERE key = ? LIMIT 1", arrayOf(key))
+            .use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
 
     fun getDailyGoal(): Int =
         getSetting(KEY_DAILY_GOAL)?.toIntOrNull()?.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL) ?: DEFAULT_DAILY_GOAL
 
-    fun getSharedSettings(): SharedSettings {
-        val goal = getSetting(KEY_DAILY_GOAL)?.toIntOrNull()
-            ?.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL) ?: DEFAULT_DAILY_GOAL
-        val revision = readableDatabase.query(
-            "settings", arrayOf("updated_at", "updated_by"),
-            "key = ?", arrayOf(KEY_DAILY_GOAL), null, null, null, "1"
-        ).use { cursor ->
-            if (cursor.moveToFirst()) cursor.getLong(0) to
-                (DeviceSource.fromWireValue(cursor.getString(1)) ?: DeviceSource.WATCH)
-            else 0L to DeviceSource.WATCH
-        }
-        return SharedSettings(
+    /** Device-local settings. Only the daily-goal snapshot crosses Data Layer. */
+    fun getLocalSettings(): LocalSettings {
+        val goal = getDailyGoal()
+        val revision = getSettingUpdatedAt(KEY_DAILY_GOAL)
+        val source = getSettingSource(KEY_DAILY_GOAL)
+        return LocalSettings(
             dailyGoal = goal,
-            updatedAtMillis = revision.first,
-            updatedBy = revision.second,
+            updatedAtMillis = revision,
+            updatedBy = source,
             autoWalkEnabled = getSetting(KEY_AUTO_WALK_ENABLED)?.toBooleanStrictOrNull() ?: false,
             voiceCoachEnabled = getSetting(KEY_VOICE_COACH_ENABLED)?.toBooleanStrictOrNull() ?: false,
             profileAge = getSetting(KEY_PROFILE_AGE)?.toIntOrNull()?.coerceIn(0, 110) ?: 0
         )
     }
 
-    fun setDailyGoal(goal: Int) = updateSharedSettings { current ->
-        current.copy(dailyGoal = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
+    fun getDailyGoalSnapshot(): DailyGoalSnapshot =
+        DailyGoalSnapshot(getDailyGoal(), maxOf(1L, getSettingUpdatedAt(KEY_DAILY_GOAL)), getSettingSource(KEY_DAILY_GOAL))
+
+    fun setDailyGoal(goal: Int) {
+        val normalized = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
+        if (normalized == getDailyGoal()) return
+        val revision = maxOf(System.currentTimeMillis(), getSettingUpdatedAt(KEY_DAILY_GOAL) + 1L)
+        putSetting(writableDatabase, KEY_DAILY_GOAL, normalized.toString(), revision, DeviceSource.WATCH)
     }
 
-    fun setAutoWalkEnabled(enabled: Boolean) = updateSharedSettings { current ->
-        current.copy(autoWalkEnabled = enabled)
+    fun setAutoWalkEnabled(enabled: Boolean) {
+        if ((getSetting(KEY_AUTO_WALK_ENABLED)?.toBooleanStrictOrNull() ?: false) == enabled) return
+        putSetting(writableDatabase, KEY_AUTO_WALK_ENABLED, enabled.toString(),
+            System.currentTimeMillis(), DeviceSource.WATCH)
     }
 
-    fun setVoiceCoachEnabled(enabled: Boolean) = updateSharedSettings { current ->
-        current.copy(voiceCoachEnabled = enabled)
+    fun setVoiceCoachEnabled(enabled: Boolean) {
+        if ((getSetting(KEY_VOICE_COACH_ENABLED)?.toBooleanStrictOrNull() ?: false) == enabled) return
+        putSetting(writableDatabase, KEY_VOICE_COACH_ENABLED, enabled.toString(),
+            System.currentTimeMillis(), DeviceSource.WATCH)
     }
 
-    fun setProfileAge(age: Int) = updateSharedSettings { current ->
-        current.copy(profileAge = age.coerceIn(0, 100))
+    fun setProfileAge(age: Int) {
+        val normalized = age.coerceIn(0, 100)
+        if ((getSetting(KEY_PROFILE_AGE)?.toIntOrNull() ?: 0) == normalized) return
+        putSetting(writableDatabase, KEY_PROFILE_AGE, normalized.toString(),
+            System.currentTimeMillis(), DeviceSource.WATCH)
     }
 
-    private fun updateSharedSettings(transform: (SharedSettings) -> SharedSettings) {
-        val current = getSharedSettings()
-        val desired = transform(current)
-        if (desired.dailyGoal == current.dailyGoal &&
-            desired.autoWalkEnabled == current.autoWalkEnabled &&
-            desired.voiceCoachEnabled == current.voiceCoachEnabled &&
-            desired.profileAge == current.profileAge
-        ) return
-        saveSharedSettings(
-            desired.copy(
-                updatedAtMillis = maxOf(System.currentTimeMillis(), current.updatedAtMillis + 1L),
-                updatedBy = DeviceSource.WATCH
-            )
-        )
-    }
-
-    /** Applies remote settings as one revision, without creating a sync loop. */
-    fun applySharedSettings(settings: SharedSettings): Boolean {
-        if (!settings.isValid()) return false
-        val local = getSharedSettings()
-        if (!settings.isNewerThan(local)) return false
-        saveSharedSettings(settings)
+    /** Apply only the goal field; local voice/auto-walk/profile preferences are not overwritten. */
+    fun applyDailyGoalSnapshot(snapshot: DailyGoalSnapshot): Boolean {
+        if (!snapshot.isValid()) return false
+        val local = getDailyGoalSnapshot()
+        if (!snapshot.isNewerThan(local)) return false
+        putSetting(writableDatabase, KEY_DAILY_GOAL,
+            snapshot.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL).toString(),
+            snapshot.updatedAtMillis, snapshot.updatedBy)
         return true
     }
 
-    private fun saveSharedSettings(settings: SharedSettings) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            putSetting(db, KEY_DAILY_GOAL,
-                settings.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL).toString(),
-                settings.updatedAtMillis, settings.updatedBy)
-            putSetting(db, KEY_AUTO_WALK_ENABLED, settings.autoWalkEnabled.toString(),
-                settings.updatedAtMillis, settings.updatedBy)
-            putSetting(db, KEY_VOICE_COACH_ENABLED, settings.voiceCoachEnabled.toString(),
-                settings.updatedAtMillis, settings.updatedBy)
-            putSetting(db, KEY_PROFILE_AGE, settings.profileAge.coerceIn(0, 110).toString(),
-                settings.updatedAtMillis, settings.updatedBy)
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
-    }
+    private fun getSettingSource(key: String): DeviceSource =
+        readableDatabase.query(
+            "settings", arrayOf("updated_by"), "key = ?", arrayOf(key),
+            null, null, null, "1"
+        ).use { cursor ->
+            if (cursor.moveToFirst()) DeviceSource.fromWireValue(cursor.getString(0)) ?: DeviceSource.WATCH
+            else DeviceSource.WATCH
+        }
 
     fun getStepSamples(source: DeviceSource, sinceMillis: Long): List<StepSampleWindow> {
         val result = mutableListOf<StepSampleWindow>()
@@ -444,8 +419,8 @@ internal class WearLocalStore(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "adimrotam_wear.db"
-        private const val DATABASE_VERSION = 4
-        private val SYNC_KINDS = setOf("step_sample", "daily_goal", "workout")
+        private const val DATABASE_VERSION = 5
+        private const val REMOTE_PHONE_STEPS_PREFIX = "remote_phone_steps:"
         private const val KEY_DAILY_GOAL = "daily_goal"
         private const val KEY_AUTO_WALK_ENABLED = "auto_walk_enabled"
         private const val KEY_VOICE_COACH_ENABLED = "voice_coach_enabled"

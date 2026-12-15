@@ -29,7 +29,6 @@ internal class WearBootReceiver : BroadcastReceiver() {
             ExistingWorkPolicy.REPLACE,
             request
         )
-        // A reboot kills in-memory ScheduledExecutor retries; resume the durable sync outbox too.
-        WearOutboxWorker.enqueue(context)
+        // Sync snapshots are latest-value DataItems and are replayed when the app resumes.
     }
 }
