@@ -112,8 +112,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if grep -nE 'android.permission.INTERNET' app/src/main/AndroidManifest.xml wear/src/main/AndroidManifest.xml 2>/dev/null; then
-            echo "The phone and Wear source manifests must not request INTERNET." >&2
+          if grep -nE 'android.permission.INTERNET' app/src/main/AndroidManifest.xml 2>/dev/null; then
+            echo "The phone source manifest must remain local-only; Wear may use INTERNET for Open World map tiles." >&2
             exit 1
           fi
 
