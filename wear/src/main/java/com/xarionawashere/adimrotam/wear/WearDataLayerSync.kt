@@ -417,10 +417,15 @@ internal object WearDataLayerSync {
         val app = context.applicationContext
         executor.execute {
             runCatching {
-                val json = runCatching { JSONObject(String(payload, StandardCharsets.UTF_8)) }.getOrElse { JSONObject() }
+                val raw = String(payload, StandardCharsets.UTF_8)
+                val json = runCatching { JSONObject(raw) }.getOrElse {
+                    JSONObject().put("sent_at", raw.toLongOrNull() ?: 0L)
+                }
+                val now = System.currentTimeMillis()
                 json.put(SyncDataKeys.SOURCE, DeviceSource.WATCH.wireValue)
                 json.put("reply_to", json.optString(SyncDataKeys.ID))
-                json.put(SyncDataKeys.TS, System.currentTimeMillis())
+                if (json.optLong("sent_at", 0L) <= 0L) json.put("sent_at", json.optLong(SyncDataKeys.TS, now))
+                json.put(SyncDataKeys.TS, now)
                 json.put(SyncDataKeys.REVISION, nextRevision())
                 val nodes = Tasks.await(Wearable.getNodeClient(app).connectedNodes, TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 nodes.filter { receiverNodeId.isNullOrBlank() || it.id == receiverNodeId }.forEach {
