@@ -12,6 +12,7 @@ object SyncPaths {
     const val STEP_SUMMARY_PHONE = "/adimrotam/step_summary/phone"
     const val STEP_SUMMARY_WATCH = "/adimrotam/step_summary/watch"
     const val COMMAND = "/adimrotam/cmd"
+    const val COMMAND_PREFIX = "/adimrotam/cmd/"
     const val ACK = "/adimrotam/ack"
     const val LINK_PHONE = "/adimrotam/link/phone"
     const val LINK_WATCH = "/adimrotam/link/watch"
