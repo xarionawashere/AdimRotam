@@ -332,7 +332,7 @@ internal object WearDataLayerSync {
             dataMap.putBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, known)
             if (known) dataMap.putBoolean(SyncDataKeys.WATCH_ON_BODY, payload.optBoolean(SyncDataKeys.WATCH_ON_BODY))
             dataMap.putLong(SyncDataKeys.UPDATED_AT, payload.optLong(SyncDataKeys.UPDATED_AT, System.currentTimeMillis()))
-            dataMap.putLong(SyncDataKeys.TS, payload.optLong(SyncDataKeys.UPDATED_AT, System.currentTimeMillis()))
+            dataMap.putLong(SyncDataKeys.TS, System.currentTimeMillis())
         }.asPutDataRequest().setUrgent()
 
     /** Retransmit the same sample ID until the peer ACKs durable SQLite storage. */
