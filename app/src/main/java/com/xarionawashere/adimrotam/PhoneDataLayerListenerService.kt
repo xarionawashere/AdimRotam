@@ -14,7 +14,7 @@ import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
@@ -86,15 +86,11 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
         ) return
         val store = LocalFitnessStore(applicationContext)
         try {
-            val local = store.getDailyGoalSettings()
-            val incoming = SharedSettings(
+            val local = store.getDailyGoalSnapshot()
+            val incoming = DailyGoalSnapshot(
                 dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
                 updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT, data.getLong(SyncDataKeys.REVISION, 0L)),
-                updatedBy = DeviceSource.WATCH,
-                // Only the goal is shared by this protocol. Keep all other preferences device-local.
-                autoWalkEnabled = local.autoWalkEnabled,
-                voiceCoachEnabled = local.voiceCoachEnabled,
-                profileAge = local.profileAge
+                updatedBy = DeviceSource.WATCH
             )
             if (!incoming.isValid()) return
             if (store.applySyncedDailyGoal(incoming)) {
@@ -102,7 +98,7 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
                 PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
                 notifyPhoneDataChanged()
             } else if (local.isNewerThan(incoming)) {
-                PhoneDataLayerSync.publishSettings(applicationContext, local)
+                PhoneDataLayerSync.publishDailyGoal(applicationContext, local)
             }
         } finally { store.close() }
     }
