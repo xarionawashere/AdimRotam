@@ -269,7 +269,6 @@ internal object PhoneDataLayerSync {
             dataMap.putString(SyncDataKeys.SOURCE, settings.updatedBy.wireValue)
             dataMap.putInt(SyncDataKeys.DAILY_GOAL, settings.dailyGoal)
             dataMap.putLong(SyncDataKeys.UPDATED_AT, revision)
-            dataMap.putString(SyncDataKeys.UPDATED_BY, settings.updatedBy.wireValue)
             dataMap.putLong(SyncDataKeys.TS, revision)
             dataMap.putLong(SyncDataKeys.REVISION, revision)
         }.asPutDataRequest().setUrgent()
