@@ -12,7 +12,7 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
@@ -72,24 +72,20 @@ internal class WearDataLayerListenerService : WearableListenerService() {
         ) return
         val store = WearLocalStore(applicationContext)
         try {
-            val local = store.getSharedSettings()
-            val incoming = SharedSettings(
+            val local = store.getDailyGoalSnapshot()
+            val incoming = DailyGoalSnapshot(
                 dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
                 updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT, data.getLong(SyncDataKeys.REVISION, 0L)),
-                updatedBy = DeviceSource.PHONE,
-                autoWalkEnabled = local.autoWalkEnabled,
-                voiceCoachEnabled = local.voiceCoachEnabled,
-                profileAge = local.profileAge
+                updatedBy = DeviceSource.PHONE
             )
             if (!incoming.isValid()) return
-            if (store.applySharedSettings(incoming)) {
+            if (store.applyDailyGoalSnapshot(incoming)) {
                 Log.i(TAG, "GOAL_APPLIED source=phone goal=${incoming.dailyGoal} revision=${incoming.updatedAtMillis}")
                 recordPhoneSync()
                 broadcastRefresh()
                 WearDeviceStatusReporter.publish(applicationContext, store)
             } else if (local.isNewerThan(incoming)) {
-                // Only a genuinely newer local edit is sent back; remote updates are not echoed.
-                WearDataLayerSync.publishSettings(applicationContext, local)
+                WearDataLayerSync.publishDailyGoal(applicationContext, local)
             }
         } finally { store.close() }
     }
