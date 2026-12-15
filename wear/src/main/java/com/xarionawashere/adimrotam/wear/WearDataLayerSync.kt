@@ -318,19 +318,10 @@ internal object WearDataLayerSync {
 
     private fun putPendingItem(context: Context, item: PendingSyncItem) {
         val payload = JSONObject(item.payloadJson)
-        // A successful DataClient write only proves local acceptance. Require a live paired node
-        // before treating this attempt as a real transport attempt; the SQLite outbox remains the
-        // source of truth and retries when the phone is reachable again.
-        val nodes = Tasks.await(
-            Wearable.getNodeClient(context).connectedNodes,
-            TASK_TIMEOUT_SECONDS,
-            TimeUnit.SECONDS
-        )
-        if (nodes.isEmpty()) {
-            Log.w(TAG, "DL_WAIT_NO_CONNECTED_NODE kind=${item.kind} syncId=${item.id}; item retained in local outbox.")
-            error("No connected phone/Wear node; retaining ${item.id} in the durable outbox.")
-        }
-        Log.i(TAG, "DL_TRANSPORT_READY kind=${item.kind} syncId=${item.id} nodes=${nodes.joinToString { it.displayName }}")
+        // Match Garajım's Data Layer pattern: enqueue a durable DataItem even when the peer
+        // is temporarily offline. SQLite keeps the record until the phone's durable ACK arrives;
+        // a local DataClient success is never mistaken for remote application.
+        Log.i(TAG, "DL_DATAITEM_ENQUEUE kind=${item.kind} syncId=${item.id} attempt=${item.attemptCount + 1}")
         val localNodeId = resolveLocalNodeId(context)
         val request = when (item.kind) {
             KIND_STEP -> {
