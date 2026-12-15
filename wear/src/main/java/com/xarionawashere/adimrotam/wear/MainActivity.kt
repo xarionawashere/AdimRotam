@@ -349,11 +349,14 @@ class MainActivity : ComponentActivity() {
                             // Recover durable ACKs that arrived while the watch app/process was not active.
                             path.startsWith(SyncPaths.ACK + "/") -> {
                                 val data = DataMapItem.fromDataItem(item).dataMap
-                                val syncId = data.getString(SyncDataKeys.SYNC_ID)
+                                val syncId = data.getString(SyncDataKeys.COMMAND_ID)
                                     ?.takeIf { it.isNotBlank() }
                                     ?: data.getString(SyncDataKeys.ID)?.takeIf { it.isNotBlank() }
                                 if (syncId != null) {
-                                    WearDataLayerSync.acknowledgeSyncItem(applicationContext, syncId, item.uri)
+                                    WearDataLayerSync.handleCommandAck(
+                                        applicationContext, syncId, data.getBoolean("accepted", true),
+                                        data.getString("message").orEmpty(), item.uri
+                                    )
                                     Log.i(TAG, "DL_ACK_REPLAYED syncId=$syncId path=$path")
                                 }
                             }
@@ -436,6 +439,7 @@ class MainActivity : ComponentActivity() {
             Wearable.getNodeClient(applicationContext).connectedNodes
                 .addOnSuccessListener { nodes: List<Node> ->
                     val connected = nodes.isNotEmpty()
+                    WearDataLayerSync.publishLinkStatus(applicationContext, connected, if (connected) "connected" else "disconnected")
                     val wasConnected = previousConnection
                     phoneConnected = connected
                     phoneNodeName = nodes.firstOrNull()?.displayName
@@ -453,12 +457,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 .addOnFailureListener { error ->
+                    WearDataLayerSync.publishLinkStatus(applicationContext, false, "node_query_failed")
                     phoneConnected = false
                     phoneNodeName = null
                     previousConnection = false
                     Log.w(TAG, "Could not query connected Wear nodes.", error)
                 }
         }.onFailure { error ->
+            WearDataLayerSync.publishLinkStatus(applicationContext, false, "node_query_failed")
             phoneConnected = false
             phoneNodeName = null
             previousConnection = false
