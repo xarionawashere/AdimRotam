@@ -4,19 +4,32 @@ import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import java.util.UUID
 
 /** Stable Wear Data Layer paths and keys shared by the phone and watch modules. */
+/** Small shared contract. Each state path stores only the latest snapshot. */
 object SyncPaths {
-    const val STEP_SAMPLE_PREFIX = "/adimrotam/step-samples/"
-    const val DAILY_GOAL_PREFIX = "/adimrotam/settings/daily-goal/"
-    const val WORKOUT_PREFIX = "/adimrotam/workouts/"
-    const val WORKOUT_METRICS_PREFIX = "/adimrotam/workout-metrics/"
-    const val WORKOUT_COMMAND = "/adimrotam/workout-command"
-    const val WATCH_STATUS = "/adimrotam/watch-status"
-    const val PING = "/adimrotam/ping"
-    const val PONG = "/adimrotam/pong"
+    const val WALK_STATE = "/adimrotam/walk_state"
+    const val DAILY_GOAL = "/adimrotam/daily_goal"
+    const val STEP_SUMMARY_PREFIX = "/adimrotam/step_summary/"
+    const val STEP_SUMMARY_PHONE = "/adimrotam/step_summary/phone"
+    const val STEP_SUMMARY_WATCH = "/adimrotam/step_summary/watch"
+    const val COMMAND = "/adimrotam/cmd"
     const val ACK = "/adimrotam/ack"
+    const val LINK_PHONE = "/adimrotam/link/phone"
+    const val LINK_WATCH = "/adimrotam/link/watch"
+    const val PING = "/adimrotam/link/ping"
+    const val PONG = "/adimrotam/link/pong"
+
+    // The status screen consumes the watch's link snapshot.
+    const val WATCH_STATUS = LINK_WATCH
 }
 
+/** Stable DataMap field names shared by the phone and Wear OS modules. */
 object SyncDataKeys {
+    const val TS = "ts"
+    const val REVISION = "revision"
+    const val DAY_KEY = "day_key"
+    const val STEPS_TODAY = "steps_today"
+    const val OWNER_SOURCE = "owner_source"
+    const val CONNECTED = "connected"
     const val ID = "id"
     const val SOURCE = "source"
     const val START_TIME = "start_time"
