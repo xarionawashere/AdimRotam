@@ -2,35 +2,31 @@ package com.xarionawashere.adimrotam.wear
 
 import android.content.Intent
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataItem
+import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
-import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
-import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
-import java.nio.charset.StandardCharsets
 import org.json.JSONObject
-import androidx.core.content.ContextCompat
+import java.nio.charset.StandardCharsets
 
-/** Receives phone-originated records and explicit control/ACK messages from the phone. */
+/** Receives the phone's latest snapshots and idempotent command/ACK messages. */
 internal class WearDataLayerListenerService : WearableListenerService() {
     override fun onDataChanged(dataEvents: DataEventBuffer) {
         try {
             dataEvents.forEach { event ->
-                if (event.type == DataEvent.TYPE_CHANGED) {
-                    runCatching { handleChangedItem(event.dataItem) }
-                        .onFailure { Log.e(TAG, "Could not apply one incoming DataItem.", it) }
-                }
+                if (event.type == DataEvent.TYPE_CHANGED) handleChangedItem(event.dataItem)
             }
         } catch (error: Exception) {
-            Log.e(TAG, "Could not iterate Wear Data Layer updates.", error)
+            Log.e(TAG, "Data Layer event processing failed.", error)
         } finally {
             dataEvents.release()
         }
@@ -39,192 +35,155 @@ internal class WearDataLayerListenerService : WearableListenerService() {
     private fun handleChangedItem(item: DataItem) {
         val path = item.uri.path ?: return
         val data = DataMapItem.fromDataItem(item).dataMap
-        Log.i(TAG, "DL_RECEIVE_EVENT type=CHANGED path=$path")
         when {
-            path.startsWith(SyncPaths.ACK + "/") -> handleDurableAck(item, data)
-            path.startsWith(SyncPaths.STEP_SAMPLE_PREFIX) -> handlePhoneSample(data)
-            path.startsWith(SyncPaths.WORKOUT_PREFIX) -> handlePhoneWorkout(data)
-            path.startsWith(SyncPaths.WORKOUT_METRICS_PREFIX) -> handlePhoneWorkoutMetrics(data)
-            path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> handlePhoneGoal(data)
-        }
-    }
-
-    /** Durable ACK mirrors Garajım: receipt survives even if the fast MessageClient ACK is missed. */
-    private fun handleDurableAck(item: DataItem, data: com.google.android.gms.wearable.DataMap) {
-        val syncId = data.getString(SyncDataKeys.SYNC_ID)?.takeIf { it.isNotBlank() }
-            ?: data.getString(SyncDataKeys.ID)?.takeIf { it.isNotBlank() }
-            ?: return
-        Log.i(TAG, "DL_ACK_RECEIVED syncId=$syncId path=${item.uri.path}")
-        WearDataLayerSync.acknowledgeSyncItem(applicationContext, syncId, item.uri)
-    }
-
-    private fun handlePhoneSample(data: com.google.android.gms.wearable.DataMap) {
-        val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) ?: return
-        if (source != DeviceSource.PHONE) return
-        val sample = StepSampleWindow(
-            id = data.getString(SyncDataKeys.ID) ?: return,
-            deviceSource = source,
-            startTimeMillis = data.getLong(SyncDataKeys.START_TIME),
-            endTimeMillis = data.getLong(SyncDataKeys.END_TIME),
-            stepCount = data.getInt(SyncDataKeys.STEP_COUNT),
-            watchOnBody = if (data.getBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, false))
-                data.getBoolean(SyncDataKeys.WATCH_ON_BODY, false) else null,
-            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT)
-        )
-        if (!sample.isValid() || sample.stepCount <= 0) return
-
-        val store = WearLocalStore(applicationContext)
-        val inserted = try {
-            store.addStepSample(sample).also {
-                if (it) WearDeviceStatusReporter.publish(applicationContext, store)
+            path.startsWith(SyncPaths.ACK + "/") -> {
+                val id = data.getString(SyncDataKeys.COMMAND_ID)
+                    ?: data.getString(SyncDataKeys.ID).orEmpty()
+                if (id.isNotBlank()) WearDataLayerSync.handleCommandAck(
+                    applicationContext, id, data.getBoolean("accepted", true),
+                    data.getString("message").orEmpty(), item.uri
+                )
             }
-        } finally {
-            store.close()
-        }
-        if (inserted) {
-            recordPhoneSync()
-            broadcastRefresh()
+            path == SyncPaths.DAILY_GOAL -> handlePhoneGoal(data)
+            path == SyncPaths.STEP_SUMMARY_PHONE -> handlePhoneStepSummary(data)
+            path == SyncPaths.WALK_STATE -> handlePhoneWalkState(data)
+            path == SyncPaths.COMMAND -> handlePhoneCommand(data)
+            path == SyncPaths.LINK_PHONE -> {
+                if (DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) == DeviceSource.PHONE) {
+                    recordPhoneSync()
+                }
+            }
         }
     }
 
-    private fun handlePhoneWorkout(data: com.google.android.gms.wearable.DataMap) {
+    private fun handlePhoneGoal(data: DataMap) {
+        if (DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)
+                ?: data.getString(SyncDataKeys.UPDATED_BY)) != DeviceSource.PHONE
+        ) return
+        val store = WearLocalStore(applicationContext)
+        try {
+            val local = store.getSharedSettings()
+            val incoming = SharedSettings(
+                dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
+                updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT, data.getLong(SyncDataKeys.REVISION, 0L)),
+                updatedBy = DeviceSource.PHONE,
+                autoWalkEnabled = local.autoWalkEnabled,
+                voiceCoachEnabled = local.voiceCoachEnabled,
+                profileAge = local.profileAge
+            )
+            if (!incoming.isValid()) return
+            if (store.applySharedSettings(incoming)) {
+                Log.i(TAG, "GOAL_APPLIED source=phone goal=${incoming.dailyGoal} revision=${incoming.updatedAtMillis}")
+                recordPhoneSync()
+                broadcastRefresh()
+                WearDeviceStatusReporter.publish(applicationContext, store)
+            } else if (local.isNewerThan(incoming)) {
+                // Only a genuinely newer local edit is sent back; remote updates are not echoed.
+                WearDataLayerSync.publishSettings(applicationContext, local)
+            }
+        } finally { store.close() }
+    }
+
+    private fun handlePhoneStepSummary(data: DataMap) {
+        if (DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) != DeviceSource.PHONE) return
+        val day = data.getString(SyncDataKeys.DAY_KEY)?.takeIf { it.isNotBlank() } ?: return
+        val steps = data.getInt(SyncDataKeys.STEPS_TODAY, data.getInt(SyncDataKeys.STEP_COUNT, -1))
+        val rev = data.getLong(SyncDataKeys.REVISION, data.getLong(SyncDataKeys.TS, 0L))
+        if (steps < 0 || rev <= 0L) return
+        val store = WearLocalStore(applicationContext)
+        try {
+            if (store.applyPhoneStepSummary(day, steps, rev)) {
+                Log.i(TAG, "PHONE_STEP_SUMMARY_APPLIED day=$day steps=$steps revision=$rev")
+                recordPhoneSync()
+                broadcastRefresh()
+                WearDeviceStatusReporter.publish(applicationContext, store)
+            }
+        } finally { store.close() }
+    }
+
+    private fun handlePhoneWalkState(data: DataMap) {
         val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) ?: return
         if (source != DeviceSource.PHONE) return
-        val record = SharedWorkoutRecord(
-            id = data.getString(SyncDataKeys.ID) ?: return,
-            source = source,
-            startedAtMillis = data.getLong(SyncDataKeys.START_TIME),
-            endedAtMillis = data.getLong(SyncDataKeys.END_TIME).takeIf { it > 0L },
-            durationSeconds = data.getLong(SyncDataKeys.DURATION_SECONDS),
-            distanceMeters = data.getDouble(SyncDataKeys.DISTANCE_METERS),
-            steps = data.getInt(SyncDataKeys.STEP_COUNT),
-            calories = data.getInt(SyncDataKeys.CALORIES),
-            status = data.getString(SyncDataKeys.STATUS) ?: return,
-            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
-            paused = data.getBoolean(SyncDataKeys.PAUSED, false)
-        )
-        if (!record.isValid()) return
-        val changed = WearWorkoutSessionStore(applicationContext).setRemoteWorkout(record)
-        if (changed) {
+        val sessionId = data.getString(SyncDataKeys.SESSION_ID)?.takeIf { it.isNotBlank() }
+            ?: data.getString(SyncDataKeys.ID)?.takeIf { it.isNotBlank() } ?: return
+        val owner = DeviceSource.fromWireValue(data.getString(SyncDataKeys.OWNER_SOURCE)) ?: source
+        val revision = data.getLong(SyncDataKeys.REVISION, data.getLong(SyncDataKeys.UPDATED_AT, 0L))
+        val applied = if (owner == DeviceSource.WATCH) {
+            WearWorkoutSessionStore(applicationContext).updatePhoneMetrics(
+                sessionId,
+                data.getInt(SyncDataKeys.STEP_COUNT, 0),
+                data.getDouble(SyncDataKeys.DISTANCE_METERS, 0.0),
+                revision
+            )
+        } else {
+            val record = SharedWorkoutRecord(
+                id = sessionId,
+                source = DeviceSource.PHONE,
+                startedAtMillis = data.getLong(SyncDataKeys.START_TIME, 0L),
+                endedAtMillis = data.getLong(SyncDataKeys.END_TIME, 0L).takeIf { it > 0L },
+                durationSeconds = data.getLong(SyncDataKeys.DURATION_SECONDS, 0L),
+                distanceMeters = data.getDouble(SyncDataKeys.DISTANCE_METERS, 0.0),
+                steps = data.getInt(SyncDataKeys.STEP_COUNT, 0),
+                calories = data.getInt(SyncDataKeys.CALORIES, 0),
+                status = data.getString(SyncDataKeys.STATUS) ?: "IN_PROGRESS",
+                updatedAtMillis = revision,
+                paused = data.getBoolean(SyncDataKeys.PAUSED, false)
+            )
+            if (!record.isValid()) return
+            WearWorkoutSessionStore(applicationContext).setRemoteWorkout(record)
+        }
+        if (applied) {
+            Log.i(TAG, "PHONE_WALK_STATE_APPLIED session=$sessionId owner=${owner.wireValue} revision=$revision")
             recordPhoneSync()
             broadcastRefresh()
-        }
-    }
-
-    private fun handlePhoneWorkoutMetrics(data: com.google.android.gms.wearable.DataMap) {
-        if (DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) != DeviceSource.PHONE) return
-        val sessionId = data.getString(SyncDataKeys.SESSION_ID)?.takeIf { it.isNotBlank() } ?: return
-        val changed = WearWorkoutSessionStore(applicationContext).updatePhoneMetrics(
-            sessionId = sessionId,
-            steps = data.getInt(SyncDataKeys.STEP_COUNT),
-            distanceMeters = data.getDouble(SyncDataKeys.DISTANCE_METERS),
-            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT)
-        )
-        if (changed) {
-            val fitness = WearLocalStore(applicationContext)
-            try { WearDeviceStatusReporter.publish(applicationContext, fitness) } finally { fitness.close() }
-            recordPhoneSync()
-            broadcastRefresh()
-        }
-    }
-
-    private fun handlePhoneGoal(data: com.google.android.gms.wearable.DataMap) {
-        val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY)) ?: return
-        if (source != DeviceSource.PHONE) return
-
-        val store = WearLocalStore(applicationContext)
-        val local = store.getSharedSettings()
-        val settings = SharedSettings(
-            dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
-            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
-            updatedBy = source,
-            autoWalkEnabled = if (data.containsKey(SyncDataKeys.AUTO_WALK_ENABLED))
-                data.getBoolean(SyncDataKeys.AUTO_WALK_ENABLED) else local.autoWalkEnabled,
-            voiceCoachEnabled = if (data.containsKey(SyncDataKeys.VOICE_COACH_ENABLED))
-                data.getBoolean(SyncDataKeys.VOICE_COACH_ENABLED) else local.voiceCoachEnabled,
-            profileAge = if (data.containsKey(SyncDataKeys.PROFILE_AGE))
-                data.getInt(SyncDataKeys.PROFILE_AGE) else local.profileAge
-        )
-        val (changed, current) = try {
-            store.applySharedSettings(settings) to store.getSharedSettings()
-        } finally {
-            store.close()
-        }
-
-        if (changed) {
-            recordPhoneSync()
-            broadcastRefresh()
-            runCatching {
-                val refreshed = WearLocalStore(applicationContext)
-                try { WearDeviceStatusReporter.publish(applicationContext, refreshed) }
-                finally { refreshed.close() }
-            }.onFailure { Log.w(TAG, "Could not publish updated watch status.", it) }
-        } else if (current.isValid() && current.updatedBy == DeviceSource.WATCH &&
-            current.isNewerThan(settings)
-        ) {
-            // The watch owns a newer offline edit; return it so both devices converge by revision.
-            WearDataLayerSync.publishSettings(applicationContext, current)
         }
     }
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
+        val raw = messageEvent.data?.let { String(it, StandardCharsets.UTF_8) }.orEmpty()
         when (messageEvent.path) {
+            SyncPaths.PING -> WearDataLayerSync.sendPong(applicationContext, messageEvent.data, messageEvent.sourceNodeId)
             SyncPaths.PONG -> {
-                applicationContext.getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
-                    .putLong("last_remote_sync", System.currentTimeMillis())
-                    .apply()
-                broadcastRefresh()
-                Log.i(TAG, "DL_PONG_RECEIVED node=${messageEvent.sourceNodeId}")
+                recordPhoneSync()
+                WearDeviceStatusReporter.publish(applicationContext, WearLocalStore(applicationContext))
             }
             SyncPaths.ACK -> {
-                val syncId = String(messageEvent.data ?: byteArrayOf(), StandardCharsets.UTF_8).trim()
-                if (syncId.isNotEmpty()) WearDataLayerSync.acknowledgeSyncItem(applicationContext, syncId)
+                runCatching { JSONObject(raw) }.getOrNull()?.let { ack ->
+                    val id = ack.optString(SyncDataKeys.COMMAND_ID, ack.optString(SyncDataKeys.ID))
+                    if (id.isNotBlank()) WearDataLayerSync.handleCommandAck(
+                        applicationContext, id, ack.optBoolean("accepted", true), ack.optString("message")
+                    )
+                }
             }
-            SyncPaths.WORKOUT_COMMAND -> handlePhoneWorkoutCommand(messageEvent.data)
-            SyncPaths.PING -> {
-                // The phone asks for durable replay, not just a connectivity response.
-                WearDataLayerSync.publishLocalState(applicationContext, force = true)
-                runCatching {
-                    val store = WearLocalStore(applicationContext)
-                    try { WearDeviceStatusReporter.publish(applicationContext, store) }
-                    finally { store.close() }
-                }.onFailure { Log.w(TAG, "Could not refresh watch status snapshot.", it) }
-
-                runCatching {
-                    Wearable.getMessageClient(applicationContext).sendMessage(
-                        messageEvent.sourceNodeId,
-                        SyncPaths.PONG,
-                        messageEvent.data ?: byteArrayOf()
-                    ).addOnFailureListener { Log.w(TAG, "Could not send PONG to phone.", it) }
-                }.onFailure { Log.w(TAG, "Could not dispatch PONG.", it) }
-            }
+            SyncPaths.COMMAND -> runCatching { JSONObject(raw) }.onSuccess(::handlePhoneCommand)
+                .onFailure { Log.w(TAG, "Phone command JSON was invalid.", it) }
         }
         super.onMessageReceived(messageEvent)
     }
 
-    private fun handlePhoneWorkoutCommand(payload: ByteArray) {
-        val command = runCatching { JSONObject(String(payload, StandardCharsets.UTF_8)) }.getOrNull() ?: return
-        val sessionId = command.optString(SyncDataKeys.SESSION_ID).takeIf { it.isNotBlank() } ?: return
-        val commandName = command.optString(SyncDataKeys.COMMAND)
-        val store = WearWorkoutSessionStore(applicationContext)
-        val state = store.read()
-        if (!state.active || store.currentSessionId() != sessionId) return
-        val action = when (commandName) {
-            "PAUSE" -> if (!state.paused) WearWorkoutTrackingService.ACTION_PAUSE else null
-            "RESUME" -> if (state.paused) WearWorkoutTrackingService.ACTION_RESUME else null
-            "FINISH" -> WearWorkoutTrackingService.ACTION_FINISH
-            else -> null
-        } ?: return
-        val serviceIntent = Intent(applicationContext, WearWorkoutTrackingService::class.java).setAction(action)
-        runCatching {
-            ContextCompat.startForegroundService(applicationContext, serviceIntent)
-        }.onFailure { Log.w(TAG, "Could not apply phone workout command $commandName.", it) }
+    private fun handlePhoneCommand(data: DataMap) {
+        val payload = JSONObject()
+            .put(SyncDataKeys.ID, data.getString(SyncDataKeys.ID).orEmpty())
+            .put(SyncDataKeys.COMMAND_ID, data.getString(SyncDataKeys.COMMAND_ID).orEmpty())
+            .put(SyncDataKeys.SESSION_ID, data.getString(SyncDataKeys.SESSION_ID).orEmpty())
+            .put(SyncDataKeys.COMMAND, data.getString(SyncDataKeys.COMMAND).orEmpty())
+            .put(SyncDataKeys.SOURCE, data.getString(SyncDataKeys.SOURCE).orEmpty())
+        handlePhoneCommand(payload)
+    }
+
+    private fun handlePhoneCommand(command: JSONObject) {
+        if (DeviceSource.fromWireValue(command.optString(SyncDataKeys.SOURCE)) != DeviceSource.PHONE) return
+        val id = command.optString(SyncDataKeys.COMMAND_ID, command.optString(SyncDataKeys.ID))
+        val sessionId = command.optString(SyncDataKeys.SESSION_ID)
+        val action = command.optString(SyncDataKeys.COMMAND)
+        val result = WearDataLayerSync.dispatchPhoneCommand(applicationContext, id, sessionId, action)
+        WearDataLayerSync.sendCommandAck(applicationContext, id, result.first, result.second)
+        recordPhoneSync()
     }
 
     private fun recordPhoneSync() {
-        applicationContext.getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
-            .putLong("last_remote_sync", System.currentTimeMillis())
-            .apply()
+        getSharedPreferences("adimrotam_sync_status", MODE_PRIVATE).edit()
+            .putLong("last_phone_sync", System.currentTimeMillis()).apply()
     }
 
     private fun broadcastRefresh() {
