@@ -6,7 +6,7 @@ import com.xarionawashere.adimrotam.OfflineMapPackage
 import com.xarionawashere.adimrotam.OfflineMapTile
 import com.xarionawashere.adimrotam.ui.theme.*
 import com.xarionawashere.adimrotam.data.repository.FitnessRepository
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.model.LocalSettings
 import com.xarionawashere.adimrotam.domain.model.*
 import com.xarionawashere.adimrotam.domain.calculation.*
 import com.xarionawashere.adimrotam.domain.route.*
@@ -82,7 +82,7 @@ import kotlin.math.tan
 @Composable
 internal fun RouteScreen(
     store: FitnessRepository,
-    sharedSettings: SharedSettings,
+    localSettings: LocalSettings,
     workouts: List<WorkoutSummary>,
     activeWorkout: WorkoutSummary?,
     onImportGpx: () -> Unit,
