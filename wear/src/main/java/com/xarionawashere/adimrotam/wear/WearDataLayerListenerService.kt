@@ -145,7 +145,8 @@ internal class WearDataLayerListenerService : WearableListenerService() {
             SyncPaths.PING -> WearDataLayerSync.sendPong(applicationContext, messageEvent.data, messageEvent.sourceNodeId)
             SyncPaths.PONG -> {
                 recordPhoneSync()
-                WearDeviceStatusReporter.publish(applicationContext, WearLocalStore(applicationContext))
+                val local = WearLocalStore(applicationContext)
+                try { WearDeviceStatusReporter.publish(applicationContext, local) } finally { local.close() }
             }
             SyncPaths.ACK -> {
                 runCatching { JSONObject(raw) }.getOrNull()?.let { ack ->
