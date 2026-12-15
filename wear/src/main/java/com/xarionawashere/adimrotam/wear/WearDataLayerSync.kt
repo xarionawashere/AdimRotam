@@ -1,6 +1,7 @@
 package com.xarionawashere.adimrotam.wear
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.ContextCompat
