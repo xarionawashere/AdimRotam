@@ -19,7 +19,7 @@ object SyncPaths {
     const val PONG = "/adimrotam/link/pong"
 
     // The status screen consumes the watch's link snapshot.
-    const val WATCH_STATUS = LINK_WATCH
+    const val WATCH_STATUS = "/adimrotam/watch_status"
 }
 
 /** Stable DataMap field names shared by the phone and Wear OS modules. */
