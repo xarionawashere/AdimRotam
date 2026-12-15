@@ -61,6 +61,7 @@ class OpenWorldActivity : ComponentActivity() {
     private var startSource: GeoJsonSource? = null
     private var positionSource: GeoJsonSource? = null
     private var latestLocation: Location? = null
+    private var lastCameraLocation: Location? = null
     private var followLocation = true
     private var hasCenteredOnFix = false
     private var darkStyle = false
@@ -87,6 +88,7 @@ class OpenWorldActivity : ComponentActivity() {
                     WALK_ZOOM
                 )
                 if (hasCenteredOnFix) map?.animateCamera(camera, 420) else map?.moveCamera(camera)
+                lastCameraLocation = Location(location)
                 hasCenteredOnFix = true
             }
         }
@@ -352,7 +354,7 @@ class OpenWorldActivity : ComponentActivity() {
     }
 
     private fun shouldRecenter(location: Location): Boolean {
-        val previous = latestLocation ?: return true
+        val previous = lastCameraLocation ?: return true
         return previous.distanceTo(location) >= RECENTER_DISTANCE_METERS
     }
 
@@ -365,6 +367,7 @@ class OpenWorldActivity : ComponentActivity() {
                 CameraUpdateFactory.newLatLngZoom(LatLng(fix.latitude, fix.longitude), WALK_ZOOM),
                 380
             )
+            lastCameraLocation = Location(fix)
             hasCenteredOnFix = true
         } else {
             requestLocationPermissionIfNeeded()
