@@ -31,6 +31,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Process
 import android.os.SystemClock
+import android.util.Log
 import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import java.util.Locale
@@ -626,6 +627,7 @@ internal class StepTrackingService : Service(), SensorEventListener, LocationLis
     }
 
     companion object {
+        private const val TAG = "StepTrackingService"
         const val ACTION_ENABLE_TRACKING = "com.xarionawashere.adimrotam.ENABLE_TRACKING"
         const val ACTION_RESTORE_SERVICE = "com.xarionawashere.adimrotam.RESTORE_SERVICE"
         const val ACTION_DISABLE_TRACKING = "com.xarionawashere.adimrotam.DISABLE_TRACKING"
