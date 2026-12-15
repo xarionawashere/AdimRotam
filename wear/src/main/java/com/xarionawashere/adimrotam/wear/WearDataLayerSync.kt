@@ -20,6 +20,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Single Wear transport facade. Sensor samples are kept locally; only one current-day
@@ -38,12 +39,17 @@ internal object WearDataLayerSync {
         }
     private val revision = java.util.concurrent.atomic.AtomicLong(0L)
     private val stateLock = Any()
+    private val stepSummaryQueued = AtomicBoolean(false)
     @Volatile private var pendingWalkState: JSONObject? = null
     @Volatile private var walkDrainScheduled = false
     private val retryDelays = longArrayOf(1_000L, 3_000L, 10_000L)
 
     fun publishStepSample(context: Context, @Suppress("UNUSED_PARAMETER") sample: StepSampleWindow) {
-        executor.execute { publishStepSummaryNow(context.applicationContext) }
+        if (!stepSummaryQueued.compareAndSet(false, true)) return
+        executor.schedule({
+            stepSummaryQueued.set(false)
+            publishStepSummaryNow(context.applicationContext)
+        }, 80L, TimeUnit.MILLISECONDS)
     }
 
     fun publishSettings(context: Context, settings: SharedSettings) {
