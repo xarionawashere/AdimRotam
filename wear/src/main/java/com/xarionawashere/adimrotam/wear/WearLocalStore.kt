@@ -237,7 +237,7 @@ internal class WearLocalStore(context: Context) :
         val watch = samplesForDay(readableDatabase, start, end, DeviceSource.WATCH)
         val legacyBaseline = (storedTotal - StepSampleMerger.totalForRange(all, start, end)).coerceAtLeast(0)
         return (legacyBaseline + StepSampleMerger.totalForRange(watch, start, end))
-            .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            .coerceIn(0, Int.MAX_VALUE)
     }
 
     private fun samplesForDay(
