@@ -193,12 +193,58 @@ internal class LocalFitnessStore(context: Context) :
     }.getOrDefault("—")
 
     override fun getStepsForDay(dayKey: String): Int {
+        val local = getStoredStepsForDay(dayKey)
+        val peerWatch = preferences.getInt(KEY_REMOTE_WATCH_STEPS_PREFIX + dayKey, -1)
+            .takeIf { it >= 0 } ?: return local
+        // Daily totals are latest-value snapshots, not deltas: max prevents replay/overlap double-counting.
+        return maxOf(local, peerWatch)
+    }
+
+    /** Local phone-owned daily total, used when publishing the phone's own step snapshot. */
+    fun getLocalStepsForDay(dayKey: String): Int {
+        val storedTotal = getStoredStepsForDay(dayKey)
+        val zone = ZoneId.systemDefault()
+        val date = runCatching { LocalDate.parse(dayKey) }.getOrNull() ?: return storedTotal
+        val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val allSamples = samplesForDay(readableDatabase, start, end)
+        val allMerged = StepSampleMerger.totalForRange(allSamples, start, end)
+        val phoneSamples = allSamples.filter { it.deviceSource == DeviceSource.PHONE }
+        val phoneMerged = StepSampleMerger.totalForRange(phoneSamples, start, end)
+        val legacyBaseline = (storedTotal - allMerged).coerceAtLeast(0)
+        return (legacyBaseline + phoneMerged).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    /** Apply one day-scoped remote watch summary if it has a newer revision. */
+    fun applyRemoteWatchStepSummary(dayKey: String, steps: Int, revision: Long): Boolean {
+        if (runCatching { LocalDate.parse(dayKey) }.isFailure || steps < 0 || revision <= 0L) return false
+        val revisionKey = KEY_REMOTE_WATCH_REVISION_PREFIX + dayKey
+        val previousRevision = preferences.getLong(revisionKey, 0L)
+        if (revision < previousRevision) return false
+        if (revision == previousRevision &&
+            preferences.getInt(KEY_REMOTE_WATCH_STEPS_PREFIX + dayKey, -1) == steps
+        ) return false
+        preferences.edit()
+            .putInt(KEY_REMOTE_WATCH_STEPS_PREFIX + dayKey, steps)
+            .putLong(revisionKey, revision)
+            .apply()
+        StepWidgetProvider.refreshAll(appContext)
+        return true
+    }
+
+    private fun getStoredStepsForDay(dayKey: String): Int =
         readableDatabase.rawQuery(
             "SELECT steps FROM daily_steps WHERE day_key = ? LIMIT 1",
             arrayOf(dayKey)
-        ).use { cursor ->
-            return if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0
-        }
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0 }
+
+    private fun samplesForDay(db: SQLiteDatabase, start: Long, end: Long): List<StepSampleWindow> {
+        val samples = mutableListOf<StepSampleWindow>()
+        db.query(
+            "step_samples", null, "end_time > ? AND start_time < ?",
+            arrayOf(start.toString(), end.toString()), null, null, "start_time ASC"
+        ).use { cursor -> while (cursor.moveToNext()) samples += cursor.toStepSample() }
+        return samples
     }
 
     fun addSteps(dayKey: String, delta: Int) {
@@ -1208,6 +1254,8 @@ internal class LocalFitnessStore(context: Context) :
         private const val KEY_DAILY_GOAL_UPDATED_AT = "daily_step_goal_updated_at"
         private const val KEY_DAILY_GOAL_UPDATED_BY = "daily_step_goal_updated_by"
         private const val KEY_STEP_SYNC_CUTOFF_MILLIS = "wear_sync_cutoff_millis"
+        private const val KEY_REMOTE_WATCH_STEPS_PREFIX = "remote_watch_steps:"
+        private const val KEY_REMOTE_WATCH_REVISION_PREFIX = "remote_watch_revision:"
         private const val MAX_STEP_SAMPLE_DURATION_MILLIS = 24L * 60L * 60L * 1000L
         private const val KEY_TRACKING_ENABLED = "tracking_enabled"
         private const val KEY_LAST_RAW_STEPS = "last_raw_step_counter"
