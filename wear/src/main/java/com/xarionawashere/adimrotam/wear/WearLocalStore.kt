@@ -9,6 +9,7 @@ import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
+import com.xarionawashere.adimrotam.shared.sync.StepSummaryPolicy
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -207,14 +208,13 @@ internal class WearLocalStore(context: Context) :
 
     /** Latest-value summary merge: keep the larger device total so reconnects cannot double-count. */
     fun getStepsForDay(dayKey: String): Int =
-        maxOf(getLocalWatchStepsForDay(dayKey), getSetting(REMOTE_PHONE_STEPS_PREFIX + dayKey)?.toIntOrNull() ?: 0)
+        StepSummaryPolicy.mergedCount(getLocalWatchStepsForDay(dayKey), getSetting(REMOTE_PHONE_STEPS_PREFIX + dayKey)?.toIntOrNull())
 
     fun applyPhoneStepSummary(dayKey: String, steps: Int, revision: Long): Boolean {
         if (runCatching { LocalDate.parse(dayKey) }.isFailure || steps < 0 || revision <= 0L) return false
         val key = REMOTE_PHONE_STEPS_PREFIX + dayKey
         val oldRevision = getSettingUpdatedAt(key)
-        if (revision < oldRevision) return false
-        if (revision == oldRevision && getSetting(key)?.toIntOrNull() == steps) return false
+        if (!StepSummaryPolicy.shouldApply(revision, oldRevision, steps)) return false
         val db = writableDatabase
         db.beginTransaction()
         try {
