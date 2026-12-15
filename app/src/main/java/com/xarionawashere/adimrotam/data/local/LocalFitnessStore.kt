@@ -14,7 +14,6 @@ import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
 import com.xarionawashere.adimrotam.shared.sync.StepSummaryPolicy
 import java.time.Instant
 import java.time.ZoneId
-import kotlin.math.roundToInt
 
 import android.content.ContentValues
 import android.content.Context
@@ -96,8 +95,6 @@ internal class LocalFitnessStore(context: Context) :
         db.execSQL("CREATE INDEX index_track_points_workout_time ON track_points(workout_id, timestamp)")
         createFeatureTables(db)
         createStepSamplesTable(db)
-        // A fresh database has no legacy daily-step totals to protect. Leave the sync cutoff
-        // unset so samples already collected by the watch today can be imported on first launch.
     }
 
     private fun createFeatureTables(db: SQLiteDatabase) {
@@ -167,12 +164,7 @@ internal class LocalFitnessStore(context: Context) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Version 1 remains intact; version 2 adds routes/heart rate; version 3 adds step intervals.
         if (oldVersion < 2) createFeatureTables(db)
-        if (oldVersion < 3) {
-            createStepSamplesTable(db)
-            if (!preferences.contains(KEY_STEP_SYNC_CUTOFF_MILLIS)) {
-                preferences.edit().putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, System.currentTimeMillis()).apply()
-            }
-        }
+        if (oldVersion < 3) createStepSamplesTable(db)
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE workouts ADD COLUMN wear_workout_id TEXT")
             db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_workouts_wear_workout_id ON workouts(wear_workout_id)")
@@ -390,35 +382,6 @@ internal class LocalFitnessStore(context: Context) :
             db.setTransactionSuccessful()
             return true
         } finally { db.endTransaction() }
-    }
-
-    /** Avoids adding pre-migration watch intervals already represented by the phone's legacy totals. */
-    fun normalizeIncomingStepSample(sample: StepSampleWindow): StepSampleWindow? {
-        if (!sample.isValid() || sample.stepCount <= 0) return null
-        val cutoff = preferences.getLong(KEY_STEP_SYNC_CUTOFF_MILLIS, 0L)
-        if (cutoff <= 0L || sample.deviceSource == DeviceSource.PHONE || sample.startTimeMillis >= cutoff) return sample
-
-        // On an upgraded install, an old phone daily_steps total may already include this
-        // day's activity. Backfill same-day watch data only when the current total is fully
-        // explained by interval samples and therefore has no legacy phone-only baseline.
-        val zone = ZoneId.systemDefault()
-        val sampleDayKey = Instant.ofEpochMilli(sample.startTimeMillis).atZone(zone).toLocalDate().toString()
-        val legacyBaselineSteps = (
-            getStepsForDay(sampleDayKey) - mergedStepsForDay(readableDatabase, sampleDayKey)
-        ).coerceAtLeast(0)
-        if (StepSampleImportPolicy.shouldBackfillSameDaySampleBeforeCutoff(
-                sample.startTimeMillis, cutoff, legacyBaselineSteps, zone
-            )
-        ) return sample
-
-        if (sample.endTimeMillis <= cutoff) return null
-        val duration = sample.endTimeMillis - sample.startTimeMillis
-        if (duration <= 0L) return null
-        val clipped = (sample.stepCount.toDouble() * (sample.endTimeMillis - cutoff).toDouble() /
-            duration.toDouble()).roundToInt()
-        if (clipped <= 0) return null
-        return StepSampleWindow.fromInterval(sample.deviceSource, cutoff, sample.endTimeMillis, clipped,
-            sample.watchOnBody, sample.updatedAtMillis)
     }
 
     fun getStepSamples(source: DeviceSource, sinceMillis: Long): List<StepSampleWindow> {
@@ -1251,7 +1214,6 @@ internal class LocalFitnessStore(context: Context) :
         private const val KEY_DAILY_GOAL = "daily_step_goal"
         private const val KEY_DAILY_GOAL_UPDATED_AT = "daily_step_goal_updated_at"
         private const val KEY_DAILY_GOAL_UPDATED_BY = "daily_step_goal_updated_by"
-        private const val KEY_STEP_SYNC_CUTOFF_MILLIS = "wear_sync_cutoff_millis"
         private const val KEY_REMOTE_WATCH_STEPS_PREFIX = "remote_watch_steps:"
         private const val KEY_REMOTE_WATCH_REVISION_PREFIX = "remote_watch_revision:"
         private const val MAX_STEP_SAMPLE_DURATION_MILLIS = 24L * 60L * 60L * 1000L
