@@ -149,7 +149,7 @@ internal object PhoneDataLayerSync {
         } finally {
             store.close()
         }
-        publishPhoneLink(app, true)
+        publishPhoneLink(app)
     }
 
     fun sendCommandAck(
@@ -389,7 +389,7 @@ internal object PhoneDataLayerSync {
                     Tasks.await(Wearable.getMessageClient(context).sendMessage(node.id, SyncPaths.COMMAND, bytes),
                         TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 }
-                val request = PutDataMapRequest.create(SyncPaths.COMMAND).apply {
+                val request = PutDataMapRequest.create(SyncPaths.COMMAND_PREFIX + Uri.encode(id)).apply {
                     dataMap.putString(SyncDataKeys.ID, id)
                     dataMap.putString(SyncDataKeys.COMMAND_ID, id)
                     dataMap.putString(SyncDataKeys.SESSION_ID, payload.optString(SyncDataKeys.SESSION_ID))
@@ -425,7 +425,10 @@ internal object PhoneDataLayerSync {
         }.onFailure { Log.w(TAG, "Could not send $path to connected nodes.", it) }
     }
 
-    private fun publishPhoneLink(context: Context, connected: Boolean) {
+    private fun publishPhoneLink(context: Context) {
+        val connected = runCatching {
+            Tasks.await(Wearable.getNodeClient(context).connectedNodes, TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS).isNotEmpty()
+        }.getOrDefault(false)
         val now = nextRevision()
         val request = PutDataMapRequest.create(SyncPaths.LINK_PHONE).apply {
             dataMap.putString(SyncDataKeys.ID, "phone-link")
