@@ -5,7 +5,7 @@ package com.xarionawashere.adimrotam.shared.sync
  * double-counting the same walk when both devices observe it; it intentionally does not add
  * disjoint activity from two devices because totals alone cannot prove interval overlap.
  */
-internal object StepSummaryPolicy {
+object StepSummaryPolicy {
     fun mergedCount(localSteps: Int, remoteSteps: Int?): Int =
         maxOf(localSteps.coerceAtLeast(0), remoteSteps?.coerceAtLeast(0) ?: 0)
 
