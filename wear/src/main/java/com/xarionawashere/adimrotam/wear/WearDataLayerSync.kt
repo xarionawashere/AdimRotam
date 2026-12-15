@@ -234,6 +234,7 @@ internal object WearDataLayerSync {
     }
 
     /** Executes one phone-owned command idempotently and returns its remembered result on replay. */
+    @Synchronized
     fun dispatchPhoneCommand(
         context: Context,
         commandId: String,
