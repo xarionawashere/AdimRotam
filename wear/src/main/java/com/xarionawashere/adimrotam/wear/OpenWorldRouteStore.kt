@@ -13,12 +13,12 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 
-/** Offline walk-route exploration adapted from Garajım's GPS mini-map. */
+/** Local GPS route persistence adapted from Garajım's live map and route flow. */
 internal object OpenWorldRouteStore {
     private const val TAG = "AdimRotamExplore"
     private const val PREFS = "adimrotam_open_world"
     private const val KEY_POINTS = "route_points"
-    private const val MAX_POINTS = 120
+    private const val MAX_POINTS = 2_000
     private val lock = Any()
     @Volatile private var locationManager: LocationManager? = null
     @Volatile private var listener: LocationListener? = null
