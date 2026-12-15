@@ -287,13 +287,18 @@ internal fun OpenWorldScreen(
                         runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
                     }
                 providers.forEach { provider ->
-                    val allowed = if (provider == LocationManager.GPS_PROVIDER) {
-                        hasFineLocationPermission(context)
-                    } else {
-                        hasLocationPermission(context)
-                    }
-                    if (!allowed) return@forEach
-                    runCatching {
+                    if (provider == LocationManager.GPS_PROVIDER &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) !=
+                            PackageManager.PERMISSION_GRANTED
+                    ) return@forEach
+                    if (provider == LocationManager.NETWORK_PROVIDER &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) !=
+                            PackageManager.PERMISSION_GRANTED &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) !=
+                            PackageManager.PERMISSION_GRANTED
+                    ) return@forEach
+
+                    try {
                         manager.requestLocationUpdates(
                             provider,
                             LOCATION_INTERVAL_MILLIS,
@@ -301,17 +306,22 @@ internal fun OpenWorldScreen(
                             listener,
                             Looper.getMainLooper()
                         )
-                    }.onFailure {
+                    } catch (_: SecurityException) {
                         gpsStatus = "Konum alınamadı · izinleri kontrol et"
                     }
                 }
                 val lastKnown = providers.firstNotNullOfOrNull { provider ->
-                    val allowed = if (provider == LocationManager.GPS_PROVIDER) {
-                        hasFineLocationPermission(context)
-                    } else {
-                        hasLocationPermission(context)
-                    }
-                    if (!allowed) null else runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+                    if (provider == LocationManager.GPS_PROVIDER &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) !=
+                            PackageManager.PERMISSION_GRANTED
+                    ) return@firstNotNullOfOrNull null
+                    if (provider == LocationManager.NETWORK_PROVIDER &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) !=
+                            PackageManager.PERMISSION_GRANTED &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) !=
+                            PackageManager.PERMISSION_GRANTED
+                    ) return@firstNotNullOfOrNull null
+                    runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
                 }
                 if (lastKnown != null) {
                     listener.onLocationChanged(lastKnown)
