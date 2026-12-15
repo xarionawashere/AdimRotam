@@ -112,10 +112,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if grep -nE 'android.permission.INTERNET' app/src/main/AndroidManifest.xml 2>/dev/null; then
-            echo "The phone source manifest must remain local-only; Wear may use INTERNET for Open World map tiles." >&2
-            exit 1
-          fi
+          for manifest in app/src/main/AndroidManifest.xml wear/src/main/AndroidManifest.xml; do
+            if ! grep -qE 'android.permission.INTERNET' "$manifest"; then
+              echo "$manifest must allow INTERNET for the OpenFreeMap Open World experience." >&2
+              exit 1
+            fi
+          done
 
       - name: Run unit tests, lint, and build signed phone and Wear release APKs
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleRelease :wear:assembleRelease
