@@ -8,11 +8,14 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
+import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
+import java.util.UUID
+import org.json.JSONObject
 
 /** Phone-side view model/data source for the paired watch. It reads only Wear Data Layer + local SQLite. */
 internal object PhoneWatchStatusRepository {
@@ -91,7 +94,13 @@ internal object PhoneWatchStatusRepository {
                         Wearable.getMessageClient(appContext).sendMessage(
                             connectedNodes.first().id,
                             SyncPaths.PING,
-                            sentAt.toString().toByteArray(Charsets.UTF_8)
+                            JSONObject()
+                        .put(SyncDataKeys.ID, UUID.randomUUID().toString())
+                        .put(SyncDataKeys.SOURCE, DeviceSource.PHONE.wireValue)
+                        .put("sent_at", sentAt)
+                        .put(SyncDataKeys.TS, sentAt)
+                        .put(SyncDataKeys.REVISION, sentAt)
+                        .toString().toByteArray(Charsets.UTF_8)
                         ),
                         TIMEOUT_SECONDS,
                         TimeUnit.SECONDS
@@ -211,7 +220,8 @@ internal object PhoneWatchStatusRepository {
     }
 
     fun recordPingReply(context: Context, payload: ByteArray) {
-        val sentAt = payload.toString(Charsets.UTF_8).toLongOrNull() ?: return
+        val raw = payload.toString(Charsets.UTF_8)
+        val sentAt = raw.toLongOrNull() ?: runCatching { JSONObject(raw).optLong("sent_at", 0L) }.getOrDefault(0L)
         val now = System.currentTimeMillis()
         val elapsed = now - sentAt
         if (sentAt <= 0L || elapsed !in 0L..60_000L) return
@@ -219,5 +229,6 @@ internal object PhoneWatchStatusRepository {
             .putLong(KEY_PING_MILLIS, elapsed)
             .putLong(KEY_PING_AT, now)
             .apply()
+        Log.i(TAG, "LINK_PONG rtt_ms=$elapsed")
     }
 }
