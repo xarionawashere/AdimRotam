@@ -229,33 +229,49 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onTogglePause = {
-                        val action = if (walkSession.paused) {
-                            WearWorkoutTrackingService.ACTION_RESUME
-                        } else {
-                            WearWorkoutTrackingService.ACTION_PAUSE
-                        }
-                        runCatching {
-                            ContextCompat.startForegroundService(
-                                this,
-                                Intent(this, WearWorkoutTrackingService::class.java).setAction(action)
+                        val remotePhoneWalk = walkSession.remoteWorkout
+                            ?.takeIf { it.source == DeviceSource.PHONE && it.status == "IN_PROGRESS" }
+                        if (!walkSession.active && remotePhoneWalk != null) {
+                            WearDataLayerSync.sendWorkoutCommand(
+                                applicationContext, remotePhoneWalk.id,
+                                if (remotePhoneWalk.paused) "RESUME" else "PAUSE"
                             )
-                        }.onFailure { error ->
-                            Log.e(TAG, "Could not change Health Services walking state.", error)
+                        } else {
+                            val action = if (walkSession.paused) {
+                                WearWorkoutTrackingService.ACTION_RESUME
+                            } else {
+                                WearWorkoutTrackingService.ACTION_PAUSE
+                            }
+                            runCatching {
+                                ContextCompat.startForegroundService(
+                                    this,
+                                    Intent(this, WearWorkoutTrackingService::class.java).setAction(action)
+                                )
+                            }.onFailure { error ->
+                                Log.e(TAG, "Could not change Health Services walking state.", error)
+                            }
                         }
                         refreshFromStore()
                     },
                     onFinishWalk = {
-                        // Let the service drain the final Health Services update and persist the
-                        // completed record before marking the session finished in the UI store.
-                        runCatching {
-                            ContextCompat.startForegroundService(
-                                this,
-                                Intent(this, WearWorkoutTrackingService::class.java)
-                                    .setAction(WearWorkoutTrackingService.ACTION_FINISH)
+                        val remotePhoneWalk = walkSession.remoteWorkout
+                            ?.takeIf { it.source == DeviceSource.PHONE && it.status == "IN_PROGRESS" }
+                        if (!walkSession.active && remotePhoneWalk != null) {
+                            WearDataLayerSync.sendWorkoutCommand(
+                                applicationContext, remotePhoneWalk.id, "FINISH"
                             )
-                        }.onFailure { error ->
-                            Log.e(TAG, "Could not finish Health Services walking session.", error)
-                            walkStore.finish(todayWatchSteps)
+                        } else {
+                            // Let Health Services drain the final sample before saving the watch-owned record.
+                            runCatching {
+                                ContextCompat.startForegroundService(
+                                    this,
+                                    Intent(this, WearWorkoutTrackingService::class.java)
+                                        .setAction(WearWorkoutTrackingService.ACTION_FINISH)
+                                )
+                            }.onFailure { error ->
+                                Log.e(TAG, "Could not finish Health Services walking session.", error)
+                                walkStore.finish(todayWatchSteps)
+                            }
                         }
                         refreshFromStore()
                     },
@@ -677,9 +693,24 @@ private fun WalkPage(
     onFinish: () -> Unit,
     onOpenWorld: () -> Unit
 ) {
-    val workoutSteps = if (walk.active) (watchRawSteps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
-    val seconds = if (walk.active) elapsedSeconds else walk.lastDurationSeconds
-    val distanceKm = workoutSteps * 0.75 / 1_000.0
+    val remotePhoneWalk = walk.remoteWorkout?.takeIf { it.source == DeviceSource.PHONE }
+    val remoteActive = remotePhoneWalk?.status == "IN_PROGRESS"
+    val displayedActive = walk.active || remoteActive
+    val displayedPaused = if (walk.active) walk.paused else remotePhoneWalk?.paused == true
+    val workoutSteps = when {
+        walk.active -> (watchRawSteps - walk.startSteps).coerceAtLeast(0)
+        remotePhoneWalk != null -> remotePhoneWalk.steps
+        else -> walk.lastSteps
+    }
+    val seconds = when {
+        walk.active -> elapsedSeconds
+        remotePhoneWalk != null -> remotePhoneWalk.durationSeconds
+        else -> walk.lastDurationSeconds
+    }
+    val distanceKm = when {
+        remotePhoneWalk != null -> remotePhoneWalk.distanceMeters / 1_000.0
+        else -> workoutSteps * 0.75 / 1_000.0
+    }
     val pace = if (distanceKm >= 0.05) seconds / distanceKm / 60.0 else null
 
     Column(
@@ -689,7 +720,7 @@ private fun WalkPage(
         Text("AKTİF YÜRÜYÜŞ", fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Bold, color = WearTeal)
         Spacer(Modifier.height(5.dp))
         Text(
-            if (walk.active && walk.paused) "Duraklatıldı" else if (walk.active) "Yürüyüş sürüyor" else "Harekete hazır mısın?",
+            if (displayedActive && displayedPaused) "Duraklatıldı" else if (displayedActive) "Yürüyüş sürüyor" else "Harekete hazır mısın?",
             fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White
         )
         Spacer(Modifier.height(5.dp))
@@ -708,19 +739,21 @@ private fun WalkPage(
             Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(10.dp))
-        if (!walk.active) {
+        if (!displayedActive) {
             if (!ambient) {
                 Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(44.dp)) {
                     Text("▶  Yürüyüşe başla", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            if (walk.lastDurationSeconds > 0L) {
+            val lastSteps = remotePhoneWalk?.steps ?: walk.lastSteps
+            val lastDuration = remotePhoneWalk?.durationSeconds ?: walk.lastDurationSeconds
+            if (lastDuration > 0L) {
                 Spacer(Modifier.height(5.dp))
-                Text("Son yürüyüş: ${formatCount(walk.lastSteps)} adım", fontSize = 10.sp, color = WearMuted)
+                Text("Son yürüyüş: ${formatCount(lastSteps)} adım", fontSize = 10.sp, color = WearMuted)
             }
         } else if (!ambient) {
             Button(onClick = onPause, modifier = Modifier.fillMaxWidth().height(41.dp)) {
-                Text(if (walk.paused) "▶  Devam et" else "Ⅱ  Duraklat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(if (displayedPaused) "▶  Devam et" else "Ⅱ  Duraklat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(5.dp))
             Button(onClick = onFinish, modifier = Modifier.fillMaxWidth().height(39.dp)) {
