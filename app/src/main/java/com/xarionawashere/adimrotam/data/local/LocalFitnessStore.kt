@@ -205,7 +205,7 @@ internal class LocalFitnessStore(context: Context) :
         val phoneSamples = allSamples.filter { it.deviceSource == DeviceSource.PHONE }
         val phoneMerged = StepSampleMerger.totalForRange(phoneSamples, start, end)
         val legacyBaseline = (storedTotal - allMerged).coerceAtLeast(0)
-        return (legacyBaseline + phoneMerged).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+        return (legacyBaseline + phoneMerged).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
     }
 
     /** Apply one day-scoped remote watch summary if it has a newer revision. */
@@ -1046,7 +1046,6 @@ internal class LocalFitnessStore(context: Context) :
             .putBoolean(KEY_AUTO_WALK, settings.getBoolean(KEY_AUTO_WALK))
             .putBoolean(KEY_VOICE_COACH, settings.getBoolean(KEY_VOICE_COACH))
             .putInt(KEY_PROFILE_AGE, restoredAge)
-            .putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, now)
             .putBoolean(KEY_TRACKING_ENABLED, false)
             .remove(KEY_LAST_RAW_STEPS)
             .remove(KEY_LAST_RAW_DAY)
