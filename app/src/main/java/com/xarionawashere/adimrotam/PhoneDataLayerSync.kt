@@ -11,7 +11,7 @@ import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
 import com.xarionawashere.adimrotam.domain.model.WorkoutSummary
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
@@ -52,7 +52,7 @@ internal object PhoneDataLayerSync {
         scheduleStepSummary(context.applicationContext)
     }
 
-    fun publishSettings(context: Context, settings: SharedSettings) {
+    fun publishDailyGoal(context: Context, settings: DailyGoalSnapshot) {
         if (!settings.isValid()) return
         val app = context.applicationContext
         executor.execute { publishGoalNow(app, settings) }
@@ -139,7 +139,7 @@ internal object PhoneDataLayerSync {
         scheduleStepSummary(app)
         val store = LocalFitnessStore(app)
         try {
-            publishGoalNow(app, store.getDailyGoalSettings())
+            publishGoalNow(app, store.getDailyGoalSnapshot())
             val active = store.getActiveWorkout()
             // Watch-owned mirror rows are not phone-owned sessions: never echo them as a new
             // phone session during app start/reconnect. The watch republishes its authoritative snapshot.
@@ -263,7 +263,7 @@ internal object PhoneDataLayerSync {
             .addOnSuccessListener { PhoneWatchStatusRepository.recordSyncSuccess(context) }
     }
 
-    private fun publishGoalNow(context: Context, settings: SharedSettings) {
+    private fun publishGoalNow(context: Context, settings: DailyGoalSnapshot) {
         if (!settings.isValid()) return
         val revision = settings.updatedAtMillis.takeIf { it > 0L } ?: 1L
         val request = PutDataMapRequest.create(SyncPaths.DAILY_GOAL).apply {
