@@ -48,7 +48,7 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
             path == SyncPaths.STEP_SUMMARY_WATCH -> handleWatchStepSummary(data)
             path == SyncPaths.WALK_STATE -> handleWatchWalkState(data)
             path == SyncPaths.DAILY_GOAL -> handleWatchGoal(data)
-            path == SyncPaths.COMMAND -> handleWatchCommand(data)
+            path == SyncPaths.COMMAND || path.startsWith(SyncPaths.COMMAND_PREFIX) -> handleWatchCommand(data)
             path == SyncPaths.LINK_WATCH -> {
                 if (DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) == DeviceSource.WATCH) {
                     PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
