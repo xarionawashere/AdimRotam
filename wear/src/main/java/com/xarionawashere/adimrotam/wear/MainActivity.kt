@@ -194,15 +194,50 @@ class MainActivity : ComponentActivity() {
                         refreshFromStore()
                     },
                     onStartWalk = {
+                        // Start the durable Health Services exercise, not only the UI session.
+                        // The service owns live metrics, step intervals and final workout delivery.
                         walkStore.start(todayWatchSteps)
+                        runCatching {
+                            ContextCompat.startForegroundService(
+                                this,
+                                Intent(this, WearWorkoutTrackingService::class.java)
+                                    .setAction(WearWorkoutTrackingService.ACTION_START)
+                            )
+                        }.onFailure { error ->
+                            Log.e(TAG, "Could not start Health Services walking session.", error)
+                            walkStore.cancelActiveSession()
+                        }
                         refreshFromStore()
                     },
                     onTogglePause = {
-                        walkStore.togglePause(todayWatchSteps)
+                        val action = if (walkSession.paused) {
+                            WearWorkoutTrackingService.ACTION_RESUME
+                        } else {
+                            WearWorkoutTrackingService.ACTION_PAUSE
+                        }
+                        runCatching {
+                            ContextCompat.startForegroundService(
+                                this,
+                                Intent(this, WearWorkoutTrackingService::class.java).setAction(action)
+                            )
+                        }.onFailure { error ->
+                            Log.e(TAG, "Could not change Health Services walking state.", error)
+                        }
                         refreshFromStore()
                     },
                     onFinishWalk = {
-                        walkStore.finish(todayWatchSteps)
+                        // Let the service drain the final Health Services update and persist the
+                        // completed record before marking the session finished in the UI store.
+                        runCatching {
+                            ContextCompat.startForegroundService(
+                                this,
+                                Intent(this, WearWorkoutTrackingService::class.java)
+                                    .setAction(WearWorkoutTrackingService.ACTION_FINISH)
+                            )
+                        }.onFailure { error ->
+                            Log.e(TAG, "Could not finish Health Services walking session.", error)
+                            walkStore.finish(todayWatchSteps)
+                        }
                         refreshFromStore()
                     },
                     onTick = {
