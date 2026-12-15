@@ -341,7 +341,7 @@ class MainActivity : ComponentActivity() {
                                     Log.i(TAG, "DL_ACK_REPLAYED syncId=$syncId path=$path")
                                 }
                             }
-                            path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
+                            path == SyncPaths.DAILY_GOAL -> {
                                 applyPhoneSettings(DataMapItem.fromDataItem(item).dataMap, "resume")
                             }
                         }
