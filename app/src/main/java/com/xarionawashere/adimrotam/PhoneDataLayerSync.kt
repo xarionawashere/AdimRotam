@@ -117,10 +117,12 @@ internal object PhoneDataLayerSync {
     fun requestWatchReplay(context: Context) {
         val app = context.applicationContext
         executor.execute {
+            val sentAt = System.currentTimeMillis()
             sendMessageToConnectedNodes(app, SyncPaths.PING, JSONObject()
                 .put(SyncDataKeys.ID, UUID.randomUUID().toString())
                 .put(SyncDataKeys.SOURCE, DeviceSource.PHONE.wireValue)
-                .put(SyncDataKeys.TS, System.currentTimeMillis())
+                .put("sent_at", sentAt)
+                .put(SyncDataKeys.TS, sentAt)
                 .put(SyncDataKeys.REVISION, nextRevision()).toString())
             publishLocalState(app)
             // Re-deliver still-pending commands with their original IDs after reconnect.
