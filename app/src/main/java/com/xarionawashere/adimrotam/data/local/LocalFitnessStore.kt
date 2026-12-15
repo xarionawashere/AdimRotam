@@ -9,6 +9,7 @@ import com.xarionawashere.adimrotam.StepWidgetProvider
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
 import java.time.Instant
 import java.time.ZoneId
@@ -67,7 +68,9 @@ internal class LocalFitnessStore(context: Context) :
                 calories INTEGER NOT NULL DEFAULT 0 CHECK(calories >= 0),
                 status TEXT NOT NULL DEFAULT 'IN_PROGRESS',
                 is_paused INTEGER NOT NULL DEFAULT 0,
-                note TEXT
+                note TEXT,
+                wear_workout_id TEXT,
+                wear_updated_at INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -88,6 +91,7 @@ internal class LocalFitnessStore(context: Context) :
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX index_workouts_started_at ON workouts(started_at DESC)")
+        db.execSQL("CREATE UNIQUE INDEX index_workouts_wear_workout_id ON workouts(wear_workout_id)")
         db.execSQL("CREATE INDEX index_track_points_workout_time ON track_points(workout_id, timestamp)")
         createFeatureTables(db)
         createStepSamplesTable(db)
@@ -168,7 +172,12 @@ internal class LocalFitnessStore(context: Context) :
                 preferences.edit().putLong(KEY_STEP_SYNC_CUTOFF_MILLIS, System.currentTimeMillis()).apply()
             }
         }
-        if (newVersion > 3) {
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE workouts ADD COLUMN wear_workout_id TEXT")
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_workouts_wear_workout_id ON workouts(wear_workout_id)")
+        }
+        if (oldVersion < 5) db.execSQL("ALTER TABLE workouts ADD COLUMN wear_updated_at INTEGER NOT NULL DEFAULT 0")
+        if (newVersion > 5) {
             throw IllegalStateException("Missing local database migration from version $oldVersion to $newVersion")
         }
     }
@@ -232,49 +241,78 @@ internal class LocalFitnessStore(context: Context) :
 
     override fun setDailyGoal(goal: Int) {
         val normalized = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
-        val updatedAt = System.currentTimeMillis()
-        preferences.edit()
-            .putInt(KEY_DAILY_GOAL, normalized)
-            .putLong(KEY_DAILY_GOAL_UPDATED_AT, updatedAt)
-            .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
-            .apply()
-        PhoneDataLayerSync.publishSettings(appContext, SharedSettings(normalized, updatedAt, DeviceSource.PHONE))
+        if (normalized == getDailyGoal()) return
+        preferences.edit().putInt(KEY_DAILY_GOAL, normalized).apply()
+        publishChangedSharedSettings()
         // A changed target affects the widget even when no new step event arrives.
         StepWidgetProvider.refreshAll(appContext)
     }
 
-    /** Returns the local goal and its last-writer-wins metadata. */
+    /** Returns all cross-device preferences under one last-writer-wins revision. */
     fun getDailyGoalSettings(): SharedSettings {
         val currentGoal = getDailyGoal()
-        var updatedAt = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, -1L)
-        var source = DeviceSource.fromWireValue(preferences.getString(KEY_DAILY_GOAL_UPDATED_BY, null))
+        val storedUpdatedAt = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, -1L)
+        val source = DeviceSource.fromWireValue(preferences.getString(KEY_DAILY_GOAL_UPDATED_BY, null))
             ?: DeviceSource.PHONE
-        if (updatedAt < 0L) {
-            // An untouched default must not override a custom goal set on the watch.
-            updatedAt = if (preferences.contains(KEY_DAILY_GOAL)) System.currentTimeMillis() else 0L
-            source = DeviceSource.PHONE
-            if (updatedAt > 0L) {
-                preferences.edit().putLong(KEY_DAILY_GOAL_UPDATED_AT, updatedAt)
-                    .putString(KEY_DAILY_GOAL_UPDATED_BY, source.wireValue).apply()
-            }
+        if (storedUpdatedAt < 0L) {
+            // Legacy preferences have no trustworthy revision. Do not make them win over an
+            // actual edit received from the paired watch.
+            preferences.edit().putLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
+                .putString(KEY_DAILY_GOAL_UPDATED_BY, source.wireValue).apply()
+            return SharedSettings(
+                dailyGoal = currentGoal,
+                updatedAtMillis = 0L,
+                updatedBy = source,
+                autoWalkEnabled = isAutoWalkEnabled(),
+                voiceCoachEnabled = isVoiceCoachEnabled(),
+                profileAge = getProfileAge()
+            )
         }
-        return SharedSettings(currentGoal, updatedAt, source)
+        return SharedSettings(
+            dailyGoal = currentGoal,
+            updatedAtMillis = storedUpdatedAt,
+            updatedBy = source,
+            autoWalkEnabled = isAutoWalkEnabled(),
+            voiceCoachEnabled = isVoiceCoachEnabled(),
+            profileAge = getProfileAge()
+        )
     }
 
-    /** Applies remote settings without echoing them as a new local edit. */
+    override fun getSharedSettings(): SharedSettings = getDailyGoalSettings()
+
+    private fun publishChangedSharedSettings() {
+        val lastRevision = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
+        val revision = maxOf(System.currentTimeMillis(), lastRevision + 1L)
+        preferences.edit()
+            .putLong(KEY_DAILY_GOAL_UPDATED_AT, revision)
+            .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
+            .apply()
+        PhoneDataLayerSync.publishSettings(appContext, getDailyGoalSettings())
+    }
+
+    /** Applies all shared preferences from one revision without echoing it. */
     fun applySyncedDailyGoal(settings: SharedSettings): Boolean {
         if (!settings.isValid()) return false
         val local = getDailyGoalSettings()
-        val incomingWins = settings.updatedAtMillis > local.updatedAtMillis ||
-            (settings.updatedAtMillis == local.updatedAtMillis &&
-                settings.updatedBy.wireValue > local.updatedBy.wireValue)
-        if (!incomingWins) return false
-        preferences.edit()
+        if (!settings.isNewerThan(local)) return false
+        val editor = preferences.edit()
             .putInt(KEY_DAILY_GOAL, settings.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
             .putLong(KEY_DAILY_GOAL_UPDATED_AT, settings.updatedAtMillis)
-            .putString(KEY_DAILY_GOAL_UPDATED_BY, settings.updatedBy.wireValue).apply()
+            .putString(KEY_DAILY_GOAL_UPDATED_BY, settings.updatedBy.wireValue)
+            .putBoolean(KEY_AUTO_WALK, settings.autoWalkEnabled)
+            .putBoolean(KEY_VOICE_COACH, settings.voiceCoachEnabled)
+            .putInt(KEY_PROFILE_AGE, settings.profileAge.coerceIn(0, 110))
+        if (!settings.autoWalkEnabled) {
+            editor.remove(KEY_AUTO_WINDOW_START).remove(KEY_AUTO_WINDOW_STEPS)
+        }
+        editor.apply()
+        StepWidgetProvider.refreshAll(appContext)
         return true
     }
+
+    fun hasStepSample(id: String): Boolean =
+        readableDatabase.query("step_samples", arrayOf("id"), "id = ?", arrayOf(id),
+            null, null, null, "1").use { it.moveToFirst() }
 
     /** Inserts an interval once and adjusts totals only by its marginal merged contribution. */
     fun addStepSample(sample: StepSampleWindow): Boolean {
@@ -419,10 +457,22 @@ internal class LocalFitnessStore(context: Context) :
 
     fun getLastStepCounterDay(): String? = preferences.getString(KEY_LAST_RAW_DAY, null)
 
-    fun saveRawStepCounter(rawCounter: Long, dayKey: String) {
+    fun getLastRawStepCounterTimestampMillis(): Long? =
+        if (preferences.contains(KEY_LAST_RAW_STEP_TIMESTAMP)) {
+            preferences.getLong(KEY_LAST_RAW_STEP_TIMESTAMP, 0L).takeIf { it > 0L }
+        } else {
+            null
+        }
+
+    fun saveRawStepCounter(
+        rawCounter: Long,
+        dayKey: String,
+        sampleTimeMillis: Long = System.currentTimeMillis()
+    ) {
         preferences.edit()
             .putLong(KEY_LAST_RAW_STEPS, rawCounter.coerceAtLeast(0L))
             .putString(KEY_LAST_RAW_DAY, dayKey)
+            .putLong(KEY_LAST_RAW_STEP_TIMESTAMP, sampleTimeMillis.coerceAtLeast(0L))
             .apply()
     }
 
@@ -431,10 +481,59 @@ internal class LocalFitnessStore(context: Context) :
         preferences.edit()
             .remove(KEY_LAST_RAW_STEPS)
             .remove(KEY_LAST_RAW_DAY)
+            .remove(KEY_LAST_RAW_STEP_TIMESTAMP)
             .apply()
     }
 
     // ---- Workout lifecycle and GPS track points ----
+    /** Upserts phone-visible watch workout state by its shared UUID, rejecting stale snapshots. */
+    fun addSyncedWorkout(record: SharedWorkoutRecord): Boolean {
+        if (!record.isValid() || record.source != DeviceSource.WATCH) return false
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val existing = db.query(
+                "workouts", arrayOf("id", "wear_updated_at"), "wear_workout_id = ?", arrayOf(record.id),
+                null, null, null, "1"
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) to cursor.getLong(1) else null }
+            if (existing != null && record.updatedAtMillis <= existing.second) return false
+            val values = ContentValues().apply {
+                put("started_at", record.startedAtMillis)
+                put("ended_at", record.endedAtMillis)
+                put("duration_seconds", record.durationSeconds)
+                if (record.status == WorkoutSummary.STATUS_IN_PROGRESS && !record.paused) {
+                    // The synced duration already includes all completed active segments. Start
+                    // this device's local ticker at the received revision instead of counting
+                    // the entire workout duration a second time.
+                    put("active_since", System.currentTimeMillis())
+                } else {
+                    putNull("active_since")
+                }
+                put("distance_meters", record.distanceMeters)
+                put("steps", record.steps)
+                put("calories", record.calories)
+                put("status", record.status)
+                put("is_paused", if (record.status != WorkoutSummary.STATUS_IN_PROGRESS || record.paused) 1 else 0)
+                put("note", if (record.distanceMeters > 0.0) "Wear OS yürüyüşü · rota noktaları saatte saklanmadı"
+                    else "Wear OS yürüyüşü · mesafe adım verisinden tahmin edildi")
+                put("wear_workout_id", record.id)
+                put("wear_updated_at", record.updatedAtMillis)
+            }
+            if (existing != null) {
+                db.update("workouts", values, "id = ?", arrayOf(existing.first.toString()))
+            } else {
+                val inserted = db.insertWithOnConflict(
+                    "workouts", null, values, SQLiteDatabase.CONFLICT_IGNORE
+                ) != -1L
+                if (!inserted) return false
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun beginWorkout(nowMillis: Long = System.currentTimeMillis()): Long {
         val values = ContentValues().apply {
             put("started_at", nowMillis)
@@ -504,8 +603,19 @@ internal class LocalFitnessStore(context: Context) :
     ) {
         if (!point.latitude.isFinite() || !point.longitude.isFinite()) return
         if (point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0) return
-        writableDatabase.beginTransaction()
+        val db = writableDatabase
+        db.beginTransaction()
         try {
+            // This second check is deliberate: a GPS callback can race with pause/finish.
+            // Never persist a point outside the workout's current active segment.
+            val activeSince = db.rawQuery(
+                "SELECT active_since FROM workouts WHERE id = ? AND status = ? AND is_paused = 0",
+                arrayOf(workoutId.toString(), WorkoutSummary.STATUS_IN_PROGRESS)
+            ).use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+            } ?: return
+            if (point.timestampMillis < activeSince) return
+
             val pointValues = ContentValues().apply {
                 put("workout_id", workoutId)
                 put("timestamp", point.timestampMillis)
@@ -743,18 +853,29 @@ internal class LocalFitnessStore(context: Context) :
     // ---- Automatic walk and voice-coach preferences ----
     override fun isAutoWalkEnabled(): Boolean = preferences.getBoolean(KEY_AUTO_WALK, false)
     override fun setAutoWalkEnabled(enabled: Boolean) {
+        if (isAutoWalkEnabled() == enabled) return
         preferences.edit()
             .putBoolean(KEY_AUTO_WALK, enabled)
             .remove(KEY_AUTO_WINDOW_START)
             .remove(KEY_AUTO_WINDOW_STEPS)
             .apply()
+        publishChangedSharedSettings()
     }
 
     override fun isVoiceCoachEnabled(): Boolean = preferences.getBoolean(KEY_VOICE_COACH, false)
-    override fun setVoiceCoachEnabled(enabled: Boolean) { preferences.edit().putBoolean(KEY_VOICE_COACH, enabled).apply() }
+    override fun setVoiceCoachEnabled(enabled: Boolean) {
+        if (isVoiceCoachEnabled() == enabled) return
+        preferences.edit().putBoolean(KEY_VOICE_COACH, enabled).apply()
+        publishChangedSharedSettings()
+    }
 
     override fun getProfileAge(): Int = preferences.getInt(KEY_PROFILE_AGE, 0).coerceIn(0, 110)
-    override fun setProfileAge(age: Int) { preferences.edit().putInt(KEY_PROFILE_AGE, age.coerceIn(0, 110)).apply() }
+    override fun setProfileAge(age: Int) {
+        val normalized = age.coerceIn(0, 110)
+        if (getProfileAge() == normalized) return
+        preferences.edit().putInt(KEY_PROFILE_AGE, normalized).apply()
+        publishChangedSharedSettings()
+    }
 
     /** Returns true once a conservative step-cadence threshold suggests a new walk. */
     fun shouldAutoStartWalk(nowMillis: Long, stepDelta: Int): Boolean {
@@ -925,10 +1046,7 @@ internal class LocalFitnessStore(context: Context) :
             .apply()
 
         // A restored phone goal is a new local edit and must be reconciled with the watch.
-        PhoneDataLayerSync.publishSettings(
-            appContext,
-            SharedSettings(restoredGoal, now, DeviceSource.PHONE)
-        )
+        PhoneDataLayerSync.publishSettings(appContext, getDailyGoalSettings())
     }
 
     private fun validateBackupRowSemantics(table: String, row: JSONObject, rowIndex: Int) {
@@ -1077,12 +1195,14 @@ internal class LocalFitnessStore(context: Context) :
         isPaused = getInt(getColumnIndexOrThrow("is_paused")) != 0,
         activeSinceMillis = if (isNull(getColumnIndexOrThrow("active_since"))) null
         else getLong(getColumnIndexOrThrow("active_since")),
-        note = getString(getColumnIndexOrThrow("note"))
+        note = getString(getColumnIndexOrThrow("note")),
+        wearWorkoutId = getString(getColumnIndexOrThrow("wear_workout_id"))
+            ?.takeIf { it.isNotBlank() }
     )
 
     companion object {
         private const val DATABASE_NAME = "adimrotam_local.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 5
         private const val PREFERENCES_NAME = "adimrotam_preferences"
         private const val KEY_DAILY_GOAL = "daily_step_goal"
         private const val KEY_DAILY_GOAL_UPDATED_AT = "daily_step_goal_updated_at"
@@ -1092,6 +1212,7 @@ internal class LocalFitnessStore(context: Context) :
         private const val KEY_TRACKING_ENABLED = "tracking_enabled"
         private const val KEY_LAST_RAW_STEPS = "last_raw_step_counter"
         private const val KEY_LAST_RAW_DAY = "last_raw_step_day"
+        private const val KEY_LAST_RAW_STEP_TIMESTAMP = "last_raw_step_counter_at"
         private const val KEY_AUTO_WALK = "auto_walk_enabled"
         private const val KEY_VOICE_COACH = "voice_coach_enabled"
         private const val KEY_PROFILE_AGE = "profile_age"
@@ -1103,7 +1224,7 @@ internal class LocalFitnessStore(context: Context) :
         private const val AUTO_WALK_COOLDOWN_MILLIS = 1_800_000L
         const val DEFAULT_DAILY_GOAL = 8_000
         const val MIN_DAILY_GOAL = 1_000
-        const val MAX_DAILY_GOAL = 60_000
+        const val MAX_DAILY_GOAL = 100_000
 
         private const val MAX_BACKUP_JSON_CHARS = 16 * 1024 * 1024
         private const val MAX_BACKUP_TOTAL_ROWS = 200_000
@@ -1123,7 +1244,7 @@ internal class LocalFitnessStore(context: Context) :
             "daily_steps" to setOf("day_key", "steps", "updated_at"),
             "workouts" to setOf(
                 "id", "started_at", "ended_at", "duration_seconds", "active_since",
-                "distance_meters", "steps", "calories", "status", "is_paused", "note"
+                "distance_meters", "steps", "calories", "status", "is_paused", "note", "wear_workout_id", "wear_updated_at"
             ),
             "track_points" to setOf(
                 "id", "workout_id", "timestamp", "latitude", "longitude", "accuracy_meters",
@@ -1141,7 +1262,7 @@ internal class LocalFitnessStore(context: Context) :
         )
         private val BACKUP_INTEGER_COLUMNS = mapOf(
             "daily_steps" to setOf("steps", "updated_at"),
-            "workouts" to setOf("id", "started_at", "ended_at", "duration_seconds", "active_since", "steps", "calories", "is_paused"),
+            "workouts" to setOf("id", "started_at", "ended_at", "duration_seconds", "active_since", "steps", "calories", "is_paused", "wear_updated_at"),
             "track_points" to setOf("id", "workout_id", "timestamp"),
             "workout_samples" to setOf("id", "workout_id", "timestamp", "heart_rate_bpm"),
             "favorite_routes" to setOf("id", "created_at", "source_workout_id"),
@@ -1155,11 +1276,11 @@ internal class LocalFitnessStore(context: Context) :
         )
         private val BACKUP_TEXT_COLUMNS = mapOf(
             "daily_steps" to setOf("day_key"),
-            "workouts" to setOf("status", "note"),
+            "workouts" to setOf("status", "note", "wear_workout_id"),
             "favorite_routes" to setOf("name")
         )
         private val BACKUP_NULLABLE_COLUMNS = mapOf(
-            "workouts" to setOf("ended_at", "active_since", "note"),
+            "workouts" to setOf("ended_at", "active_since", "note", "wear_workout_id"),
             "track_points" to setOf("altitude_meters", "speed_meters_per_second"),
             "favorite_routes" to setOf("source_workout_id"),
             "favorite_route_points" to setOf("altitude_meters", "speed_meters_per_second")

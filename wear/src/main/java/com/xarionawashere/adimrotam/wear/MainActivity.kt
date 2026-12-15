@@ -8,6 +8,9 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,8 +64,19 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
+import com.google.android.gms.wearable.DataClient
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataMap
+import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.MessageClient
+import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
+import com.xarionawashere.adimrotam.shared.model.DeviceSource
+import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
+import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -77,9 +91,14 @@ private val WearAmber = Color(0xFFF2BD4B)
 private val WearRed = Color(0xFFFF6878)
 private val WearMuted = Color(0xFF91A3B9)
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(),
+    DataClient.OnDataChangedListener,
+    MessageClient.OnMessageReceivedListener {
     private lateinit var store: WearLocalStore
     private lateinit var walkStore: WearWorkoutSessionStore
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activityResumed = false
+    private var previousConnection: Boolean? = null
 
     private var todaySteps by mutableIntStateOf(0)
     private var todayWatchSteps by mutableIntStateOf(0)
@@ -120,6 +139,14 @@ class MainActivity : ComponentActivity() {
             }
             WearDeviceStatusReporter.publish(this, store)
         }
+
+    private val connectionTicker = object : Runnable {
+        override fun run() {
+            if (!activityResumed) return
+            refreshPhoneConnection()
+            mainHandler.postDelayed(this, CONNECTION_POLL_MILLIS)
+        }
+    }
 
     private val stepsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -178,7 +205,7 @@ class MainActivity : ComponentActivity() {
                         refreshFromStore()
                     },
                     onTogglePause = {
-                        walkStore.togglePause()
+                        walkStore.togglePause(todayWatchSteps)
                         refreshFromStore()
                     },
                     onFinishWalk = {
@@ -211,20 +238,138 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::store.isInitialized) {
-            refreshFromStore()
-            refreshBattery()
-            refreshRemoteSyncTime()
-            refreshPhoneConnection()
-            WearDataLayerSync.publishLocalState(applicationContext)
-            WearDeviceStatusReporter.publish(applicationContext, store)
-        }
+        if (!::store.isInitialized) return
+        activityResumed = true
+
+        Wearable.getDataClient(this).addListener(this)
+        Wearable.getMessageClient(this).addListener(this)
+        mainHandler.removeCallbacks(connectionTicker)
+        refreshFromStore()
+        refreshBattery()
+        refreshRemoteSyncTime()
+        refreshPhoneConnection()
+        mainHandler.postDelayed(connectionTicker, CONNECTION_POLL_MILLIS)
+        replayCurrentPhoneSettings()
+        WearDataLayerSync.publishLocalState(applicationContext, force = true)
+        WearDeviceStatusReporter.publish(applicationContext, store)
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        mainHandler.removeCallbacks(connectionTicker)
+        Wearable.getDataClient(this).removeListener(this)
+        Wearable.getMessageClient(this).removeListener(this)
+        super.onPause()
     }
 
     override fun onDestroy() {
-        unregisterReceiver(stepsReceiver)
+        mainHandler.removeCallbacks(connectionTicker)
+        runCatching { unregisterReceiver(stepsReceiver) }
         if (::store.isInitialized) store.close()
         super.onDestroy()
+    }
+
+    override fun onDataChanged(events: DataEventBuffer) {
+        try {
+            events.forEach { event ->
+                if (event.type != DataEvent.TYPE_CHANGED) return@forEach
+                val item = event.dataItem ?: return@forEach
+                val path = item.uri?.path ?: return@forEach
+                if (path.startsWith(SyncPaths.DAILY_GOAL_PREFIX)) {
+                    applyPhoneSettings(DataMapItem.fromDataItem(item).dataMap, "live")
+                } else {
+                    refreshFromStore()
+                    refreshRemoteSyncTime()
+                }
+            }
+        } catch (error: Exception) {
+            android.util.Log.e("AdimRotamWearLink", "Could not process Data Layer update.", error)
+        } finally {
+            events.release()
+        }
+    }
+
+    override fun onMessageReceived(event: MessageEvent) {
+        when (event.path) {
+            SyncPaths.PONG -> {
+                getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
+                    .putLong("last_remote_sync", System.currentTimeMillis()).apply()
+                refreshRemoteSyncTime()
+            }
+            SyncPaths.PING -> {
+                refreshFromStore()
+                refreshRemoteSyncTime()
+            }
+        }
+    }
+
+    private fun replayCurrentPhoneSettings() {
+        Wearable.getDataClient(this).getDataItems()
+            .addOnSuccessListener { items ->
+                try {
+                    items.forEach { item ->
+                        val path = item.uri?.path ?: return@forEach
+                        when {
+                            // Recover durable ACKs that arrived while the watch app/process was not active.
+                            path.startsWith(SyncPaths.ACK + "/") -> {
+                                val data = DataMapItem.fromDataItem(item).dataMap
+                                val syncId = data.getString(SyncDataKeys.SYNC_ID)
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: data.getString(SyncDataKeys.ID)?.takeIf { it.isNotBlank() }
+                                if (syncId != null) {
+                                    WearDataLayerSync.acknowledgeSyncItem(applicationContext, syncId, item.uri)
+                                    Log.i(TAG, "DL_ACK_REPLAYED syncId=$syncId path=$path")
+                                }
+                            }
+                            path.startsWith(SyncPaths.DAILY_GOAL_PREFIX) -> {
+                                applyPhoneSettings(DataMapItem.fromDataItem(item).dataMap, "resume")
+                            }
+                        }
+                    }
+                } catch (error: Exception) {
+                    android.util.Log.e("AdimRotamWearLink", "Could not replay phone settings.", error)
+                } finally {
+                    items.release()
+                    refreshFromStore()
+                    refreshRemoteSyncTime()
+                }
+            }
+            .addOnFailureListener { error ->
+                android.util.Log.e("AdimRotamWearLink", "Could not load phone DataItems.", error)
+            }
+    }
+
+    private fun applyPhoneSettings(data: DataMap, origin: String) {
+        val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY))
+        if (source != DeviceSource.PHONE) return
+
+        val local = store.getSharedSettings()
+        val incoming = SharedSettings(
+            dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
+            updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
+            updatedBy = source,
+            autoWalkEnabled = if (data.containsKey(SyncDataKeys.AUTO_WALK_ENABLED))
+                data.getBoolean(SyncDataKeys.AUTO_WALK_ENABLED) else local.autoWalkEnabled,
+            voiceCoachEnabled = if (data.containsKey(SyncDataKeys.VOICE_COACH_ENABLED))
+                data.getBoolean(SyncDataKeys.VOICE_COACH_ENABLED) else local.voiceCoachEnabled,
+            profileAge = if (data.containsKey(SyncDataKeys.PROFILE_AGE))
+                data.getInt(SyncDataKeys.PROFILE_AGE) else local.profileAge
+        )
+        if (!incoming.isValid()) return
+
+        val changed = store.applySharedSettings(incoming)
+        val current = store.getSharedSettings()
+        if (changed) {
+            getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
+                .putLong("last_remote_sync", System.currentTimeMillis()).apply()
+            refreshFromStore()
+            WearDeviceStatusReporter.publish(applicationContext, store)
+            android.util.Log.i("AdimRotamWearLink", "GOAL_APPLIED origin=$origin goal=${incoming.dailyGoal}")
+        } else if (current.isValid() && current.updatedBy == DeviceSource.WATCH &&
+            current.isNewerThan(incoming)
+        ) {
+            WearDataLayerSync.publishSettings(applicationContext, current)
+        }
     }
 
     private fun refreshFromStore() {
@@ -254,16 +399,34 @@ class MainActivity : ComponentActivity() {
         runCatching {
             Wearable.getNodeClient(applicationContext).connectedNodes
                 .addOnSuccessListener { nodes: List<Node> ->
-                    phoneConnected = nodes.isNotEmpty()
+                    val connected = nodes.isNotEmpty()
+                    val wasConnected = previousConnection
+                    phoneConnected = connected
                     phoneNodeName = nodes.firstOrNull()?.displayName
-                    if (phoneConnected && ::store.isInitialized) {
+                    previousConnection = connected
+                    if (connected && wasConnected != true) {
+                        // Garajım-style reconnect recovery: replay durable local state and
+                        // phone settings whenever the phone becomes reachable again.
+                        WearDataLayerSync.publishLocalState(applicationContext, force = true)
+                        if (::store.isInitialized) {
+                            WearDeviceStatusReporter.publish(applicationContext, store)
+                        }
+                        replayCurrentPhoneSettings()
+                    } else if (connected && ::store.isInitialized) {
                         WearDeviceStatusReporter.publish(applicationContext, store)
                     }
                 }
-                .addOnFailureListener {
+                .addOnFailureListener { error ->
                     phoneConnected = false
                     phoneNodeName = null
+                    previousConnection = false
+                    Log.w(TAG, "Could not query connected Wear nodes.", error)
                 }
+        }.onFailure { error ->
+            phoneConnected = false
+            phoneNodeName = null
+            previousConnection = false
+            Log.w(TAG, "Could not start NodeClient request.", error)
         }
     }
 }
@@ -755,3 +918,6 @@ private fun healthStatusLabel(value: String): String = when (value) {
     WearLocalStore.STATUS_REGISTERED -> "Pasif adım takibi hazır"
     else -> "Yerel kayıt etkin"
 }
+
+private const val TAG = "AdimRotamWearLink"
+private const val CONNECTION_POLL_MILLIS = 8_000L

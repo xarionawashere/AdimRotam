@@ -6,6 +6,7 @@ on:
       - main
       - "feature/**"
       - "design/**"
+      - "fix/**"
     tags:
       - "v*"
   pull_request:
@@ -51,41 +52,59 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
+# Signing validation rerun after repository-secret setup.
       - name: Configure stable installable APK signing
         shell: bash
         env:
-          ADIMROTAM_KEYSTORE_BASE64: ${{ secrets.ADIMROTAM_DEBUG_KEYSTORE_BASE64 }}
-          ADIMROTAM_STORE_PASSWORD: ${{ secrets.ADIMROTAM_DEBUG_STORE_PASSWORD }}
-          ADIMROTAM_KEY_ALIAS: ${{ secrets.ADIMROTAM_DEBUG_KEY_ALIAS }}
-          ADIMROTAM_KEY_PASSWORD: ${{ secrets.ADIMROTAM_DEBUG_KEY_PASSWORD }}
+          ADIMROTAM_SIGNING_BUNDLE_BASE64: ${{ secrets.ADIMROTAM_SIGNING_BUNDLE_BASE64 }}
         run: |
           set -euo pipefail
-          if [[ -z "${ADIMROTAM_KEYSTORE_BASE64:-}" &&
-                -z "${ADIMROTAM_STORE_PASSWORD:-}" &&
-                -z "${ADIMROTAM_KEY_ALIAS:-}" &&
-                -z "${ADIMROTAM_KEY_PASSWORD:-}" ]]; then
-            echo "ADIMROTAM_STABLE_DEBUG_SIGNING=false" >> "$GITHUB_ENV"
-            echo "::warning title=Stable APK signing not configured::APK artifacts will use a temporary CI debug key and may not update an existing installation. Configure the four ADIMROTAM_DEBUG_* repository secrets."
-            exit 0
-          fi
-
-          if [[ -z "${ADIMROTAM_KEYSTORE_BASE64:-}" ||
-                -z "${ADIMROTAM_STORE_PASSWORD:-}" ||
-                -z "${ADIMROTAM_KEY_ALIAS:-}" ||
-                -z "${ADIMROTAM_KEY_PASSWORD:-}" ]]; then
-            echo "All four ADIMROTAM_DEBUG_* signing secrets must be configured together." >&2
+          if [[ -z "${ADIMROTAM_SIGNING_BUNDLE_BASE64:-}" ]]; then
+            echo "::error title=Persistent APK signing not configured::Release APKs will not be built without ADIMROTAM_SIGNING_BUNDLE_BASE64."
             exit 1
           fi
 
           KEYSTORE_PATH="$RUNNER_TEMP/adimrotam-debug.keystore"
-          printf '%s' "$ADIMROTAM_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          export KEYSTORE_PATH
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import shlex
+
+          encoded = os.environ["ADIMROTAM_SIGNING_BUNDLE_BASE64"]
+          bundle = json.loads(base64.b64decode(encoded, validate=True).decode("utf-8"))
+          required = ("keystoreBase64", "storePassword", "keyAlias", "keyPassword")
+          if any(not isinstance(bundle.get(key), str) or not bundle[key] for key in required):
+              raise SystemExit("Signing bundle is incomplete.")
+
+          keystore = base64.b64decode(bundle["keystoreBase64"], validate=True)
+          with open(os.environ["KEYSTORE_PATH"], "wb") as f:
+              f.write(keystore)
+
+          for key in ("storePassword", "keyAlias", "keyPassword"):
+              print("::add-mask::" + bundle[key])
+
+          with open(os.environ["RUNNER_TEMP"] + "/adimrotam-signing-env.sh", "w", encoding="utf-8") as f:
+              f.write("export ADIMROTAM_DEBUG_KEYSTORE_PATH=" + shlex.quote(os.environ["KEYSTORE_PATH"]) + "\n")
+              f.write("export ADIMROTAM_DEBUG_STORE_PASSWORD=" + shlex.quote(bundle["storePassword"]) + "\n")
+              f.write("export ADIMROTAM_DEBUG_KEY_ALIAS=" + shlex.quote(bundle["keyAlias"]) + "\n")
+              f.write("export ADIMROTAM_DEBUG_KEY_PASSWORD=" + shlex.quote(bundle["keyPassword"]) + "\n")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write("ADIMROTAM_DEBUG_KEYSTORE_PATH=" + os.environ["KEYSTORE_PATH"] + "\n")
+              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugKeystorePath=" + os.environ["KEYSTORE_PATH"] + "\n")
+              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugStorePassword=" + bundle["storePassword"] + "\n")
+              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugKeyAlias=" + bundle["keyAlias"] + "\n")
+              env_file.write("ORG_GRADLE_PROJECT_adimRotamDebugKeyPassword=" + bundle["keyPassword"] + "\n")
+          PY
+          source "$RUNNER_TEMP/adimrotam-signing-env.sh"
           chmod 600 "$KEYSTORE_PATH"
           keytool -list -keystore "$KEYSTORE_PATH" \
-            -storepass "$ADIMROTAM_STORE_PASSWORD" \
-            -alias "$ADIMROTAM_KEY_ALIAS" >/dev/null
+            -storepass "$ADIMROTAM_DEBUG_STORE_PASSWORD" \
+            -alias "$ADIMROTAM_DEBUG_KEY_ALIAS" >/dev/null
 
           {
-            echo "ADIMROTAM_DEBUG_KEYSTORE_PATH=$KEYSTORE_PATH"
             echo "ADIMROTAM_STABLE_DEBUG_SIGNING=true"
           } >> "$GITHUB_ENV"
 
@@ -98,47 +117,53 @@ jobs:
             exit 1
           fi
 
-      - name: Run unit tests, lint, and build phone and Wear debug APKs
-        env:
-          ORG_GRADLE_PROJECT_adimRotamDebugKeystorePath: ${{ env.ADIMROTAM_DEBUG_KEYSTORE_PATH }}
-          ORG_GRADLE_PROJECT_adimRotamDebugStorePassword: ${{ secrets.ADIMROTAM_DEBUG_STORE_PASSWORD }}
-          ORG_GRADLE_PROJECT_adimRotamDebugKeyAlias: ${{ secrets.ADIMROTAM_DEBUG_KEY_ALIAS }}
-          ORG_GRADLE_PROJECT_adimRotamDebugKeyPassword: ${{ secrets.ADIMROTAM_DEBUG_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug :wear:assembleDebug
+      - name: Run unit tests, lint, and build signed phone and Wear release APKs
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleRelease :wear:assembleRelease
 
-      - name: Upload stable-signing Android APK
-        if: env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
+      - name: Verify phone and Wear APK signing identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [[ -z "$APKSIGNER" ]]; then
+            echo "Could not find apksigner under $SDK_ROOT/build-tools." >&2
+            exit 1
+          fi
+          cert_digest() {
+            "$APKSIGNER" verify --print-certs "$1" |
+              awk -F': ' '/certificate SHA-256 digest:/ { gsub(/:/, "", $2); gsub(/[[:space:]]/, "", $2); print toupper($2); exit }'
+          }
+          PHONE_CERT="$(cert_digest app/build/outputs/apk/release/app-release.apk)"
+          WEAR_CERT="$(cert_digest wear/build/outputs/apk/release/wear-release.apk)"
+          if [[ -z "$PHONE_CERT" || -z "$WEAR_CERT" ]]; then
+            echo "Could not read the signing certificate from both APKs." >&2
+            exit 1
+          fi
+          if [[ "$PHONE_CERT" != "$WEAR_CERT" ]]; then
+            echo "Phone and Wear APKs have different signing certificates; Wear Data Layer sync cannot work across these APKs." >&2
+            echo "Phone SHA-256: $PHONE_CERT" >&2
+            echo "Wear  SHA-256: $WEAR_CERT" >&2
+            exit 1
+          fi
+          echo "ADIMROTAM_APK_CERT_SHA256=$PHONE_CERT" >> "$GITHUB_ENV"
+          echo "Phone and Wear APK signing identities match: $PHONE_CERT"
+
+      - name: Upload persistent-signing Android release APK
+        if: github.event_name != 'pull_request' && env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: adimrotam-android-apk-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: adimrotam-android-release-apk-${{ github.run_number }}
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload stable-signing Wear OS APK
-        if: env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
+      - name: Upload persistent-signing Wear OS release APK
+        if: github.event_name != 'pull_request' && env.ADIMROTAM_STABLE_DEBUG_SIGNING == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: adimrotam-wear-apk-${{ github.run_number }}
-          path: wear/build/outputs/apk/debug/wear-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload temporary-signing Android APK (may not update existing installs)
-        if: env.ADIMROTAM_STABLE_DEBUG_SIGNING != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: adimrotam-android-apk-temporary-signing-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload temporary-signing Wear OS APK (may not update existing installs)
-        if: env.ADIMROTAM_STABLE_DEBUG_SIGNING != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: adimrotam-wear-apk-temporary-signing-${{ github.run_number }}
-          path: wear/build/outputs/apk/debug/wear-debug.apk
+          name: adimrotam-wear-release-apk-${{ github.run_number }}
+          path: wear/build/outputs/apk/release/wear-release.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -152,13 +177,14 @@ jobs:
             echo "- Unit tests: passed"
             echo "- Android lint: passed"
             if [[ "${ADIMROTAM_STABLE_DEBUG_SIGNING:-false}" == "true" ]]; then
-              echo "- APK signing: stable dedicated debug keystore configured"
+              echo "- APK signing: persistent configured key applied to release builds"
               echo "- Phone APK: uploaded as adimrotam-android-apk artifact"
               echo "- Wear OS APK: uploaded as adimrotam-wear-apk artifact"
             else
               echo "- APK signing: TEMPORARY CI debug key"
               echo "- These APKs may not update an existing installation signed by another key."
-              echo "- Configure the four ADIMROTAM_DEBUG_* repository secrets for stable signing."
+              echo "- Configure the ADIMROTAM_SIGNING_BUNDLE_BASE64 repository secret for stable signing."
             fi
+            echo "- Phone and Wear APK signing certificate SHA-256: $ADIMROTAM_APK_CERT_SHA256"
             echo "- Download APKs from the **Artifacts** section of this workflow run."
           } >> "$GITHUB_STEP_SUMMARY"

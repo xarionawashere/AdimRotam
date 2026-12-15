@@ -39,10 +39,16 @@ android {
 
     buildTypes {
         debug {
-            // Keep phone and Wear artifacts on a stable signature when CI signing secrets exist.
+            // Keep debug installs on the configured persistent signing identity too.
             if (useStableDebugSigning) {
                 signingConfig = signingConfigs.getByName("stableDebug")
             }
+        }
+        release {
+            if (!useStableDebugSigning) {
+                throw GradleException("Release APK requires the configured persistent AdimRotam signing key.")
+            }
+            signingConfig = signingConfigs.getByName("stableDebug")
         }
     }
     compileOptions {

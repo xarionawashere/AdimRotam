@@ -22,14 +22,27 @@ class StepSampleMergerTest {
         )
     }
 
-    @Test fun phoneWinsWhenWatchIsOffBodyOrUnknown() {
+    @Test fun watchWinsWhenOnBodyStateIsUnknownButPhoneWinsWhenWatchIsOffBody() {
         val phone = sample("p", DeviceSource.PHONE, 0, 60_000, 120)
         assertEquals(120, StepSampleMerger.totalForRange(
             listOf(phone, sample("w1", DeviceSource.WATCH, 0, 60_000, 84, false)), 0, 60_000
         ))
-        assertEquals(120, StepSampleMerger.totalForRange(
+        // Health Services often cannot report an on-body flag. That must not demote the primary
+        // watch source or make incoming watch steps appear to have no effect.
+        assertEquals(90, StepSampleMerger.totalForRange(
             listOf(phone, sample("w2", DeviceSource.WATCH, 0, 60_000, 90, null)), 0, 60_000
         ))
+    }
+
+    @Test fun watchGoalSizedStepTotalIsPreservedAcrossMultipleIntervals() {
+        val hour = 60_000L * 60L
+        val samples = listOf(
+            sample("w4", DeviceSource.WATCH, hour * 3, hour * 4, 2_500),
+            sample("w2", DeviceSource.WATCH, hour, hour * 2, 2_500),
+            sample("w1", DeviceSource.WATCH, 0, hour, 2_500),
+            sample("w3", DeviceSource.WATCH, hour * 2, hour * 3, 2_500)
+        )
+        assertEquals(10_000, StepSampleMerger.totalForRange(samples, 0L, hour * 24L))
     }
 
     @Test fun watchRemainsUsableWhenPhoneHasNoSamples() {

@@ -29,5 +29,7 @@ internal class WearBootReceiver : BroadcastReceiver() {
             ExistingWorkPolicy.REPLACE,
             request
         )
+        // A reboot kills in-memory ScheduledExecutor retries; resume the durable sync outbox too.
+        WearOutboxWorker.enqueue(context)
     }
 }

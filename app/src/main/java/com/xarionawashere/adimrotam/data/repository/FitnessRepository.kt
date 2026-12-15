@@ -5,6 +5,7 @@ import com.xarionawashere.adimrotam.domain.model.WorkoutSummary
 import com.xarionawashere.adimrotam.domain.model.WorkoutTrackPoint
 import com.xarionawashere.adimrotam.domain.route.FavoriteRoute
 import com.xarionawashere.adimrotam.domain.route.HeartRateSample
+import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 import java.time.LocalDate
 
 /**
@@ -19,6 +20,7 @@ internal interface FitnessRepository {
     fun getAllDailySteps(): List<DailySteps>
     fun getDailyGoal(): Int
     fun setDailyGoal(goal: Int)
+    fun getSharedSettings(): SharedSettings
     fun isTrackingEnabled(): Boolean
     fun setTrackingEnabled(enabled: Boolean)
 

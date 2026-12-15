@@ -6,9 +6,10 @@ import kotlin.math.roundToInt
 
 /**
  * Resolves overlapping phone/watch intervals for a selected time range.
- * Confirmed on-body watch data wins. Otherwise phone data wins an overlap; a watch-only
- * interval is retained. Partial intervals are apportioned uniformly in time, an explicit
- * estimate because interval totals do not reveal the exact instant of each step.
+ * Watch-primary merge policy: watch intervals win overlaps unless the watch is explicitly
+ * known to be off-body; phone intervals fill uncovered time and win over off-body watch data.
+ * Partial intervals are apportioned uniformly in time because interval totals do not reveal the
+ * exact instant of each step.
  */
 object StepSampleMerger {
     fun totalForRange(
@@ -51,8 +52,10 @@ object StepSampleMerger {
     }
 
     private fun priority(sample: StepSampleWindow): Int = when {
-        sample.deviceSource == DeviceSource.WATCH && sample.watchOnBody == true -> 3
+        sample.deviceSource == DeviceSource.WATCH && sample.watchOnBody == false -> 1
         sample.deviceSource == DeviceSource.PHONE -> 2
+        // The watch is the primary source. Unknown on-body state must not demote watch data.
+        sample.deviceSource == DeviceSource.WATCH -> 3
         else -> 1
     }
 }

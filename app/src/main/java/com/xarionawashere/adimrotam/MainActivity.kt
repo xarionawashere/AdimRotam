@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,6 +15,7 @@ import com.xarionawashere.adimrotam.data.local.LocalFitnessStore
 import com.xarionawashere.adimrotam.data.repository.FitnessRepository
 import com.xarionawashere.adimrotam.domain.model.WorkoutTrackPoint
 import com.xarionawashere.adimrotam.ui.navigation.AdimRotamApp
+import com.google.android.gms.wearable.Wearable
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
@@ -20,8 +23,39 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var store: FitnessRepository
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val syncMonitorHandler = Handler(Looper.getMainLooper())
+    @Volatile private var syncMonitorActive = false
+    private var syncMonitorGeneration = 0
+    private var previouslyConnectedToWatch: Boolean? = null
     private var pendingAction: String? = null
     private var notificationPermissionPrompted = false
+
+    /** Mirrors Garajim: while the phone app is foregrounded, detect watch reconnection and request catch-up. */
+    private val watchConnectionPoller = object : Runnable {
+        override fun run() {
+            if (!syncMonitorActive || !::store.isInitialized) return
+            val generation = syncMonitorGeneration
+            runCatching {
+                Wearable.getNodeClient(applicationContext).connectedNodes.addOnCompleteListener { task ->
+                    if (!syncMonitorActive || generation != syncMonitorGeneration) return@addOnCompleteListener
+                    if (task.isSuccessful) {
+                        val connected = !task.result.isNullOrEmpty()
+                        if (connected && previouslyConnectedToWatch == false) {
+                            PhoneDataLayerSync.requestWatchReplay(applicationContext)
+                        }
+                        previouslyConnectedToWatch = connected
+                    }
+                    if (syncMonitorActive && generation == syncMonitorGeneration) {
+                        syncMonitorHandler.postDelayed(this, 15_000L)
+                    }
+                }
+            }.onFailure {
+                if (syncMonitorActive && generation == syncMonitorGeneration) {
+                    syncMonitorHandler.postDelayed(this, 15_000L)
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,9 +164,9 @@ class MainActivity : ComponentActivity() {
                     startTrackingService(StepTrackingService.ACTION_DISABLE_TRACKING)
                 },
                 onStartWalk = { startWalking() },
-                onPauseWalk = { sendServiceAction(StepTrackingService.ACTION_PAUSE_WORKOUT) },
-                onResumeWalk = { sendServiceAction(StepTrackingService.ACTION_RESUME_WORKOUT) },
-                onFinishWalk = { sendServiceAction(StepTrackingService.ACTION_FINISH_WORKOUT) },
+                onPauseWalk = { controlActiveWorkout("PAUSE", StepTrackingService.ACTION_PAUSE_WORKOUT) },
+                onResumeWalk = { controlActiveWorkout("RESUME", StepTrackingService.ACTION_RESUME_WORKOUT) },
+                onFinishWalk = { controlActiveWorkout("FINISH", StepTrackingService.ACTION_FINISH_WORKOUT) },
                 onImportGpx = { gpxImportLauncher.launch(arrayOf("application/gpx+xml", "application/xml", "text/xml", "*/*")) },
                 onExportGpx = { name, points ->
                     pendingGpxExportName = name
@@ -163,7 +197,32 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::store.isInitialized) PhoneDataLayerSync.publishLocalState(applicationContext)
+        if (::store.isInitialized) {
+            // Prioritize watch catch-up before queueing the phone's potentially large local replay.
+            PhoneDataLayerSync.requestWatchReplay(applicationContext)
+            PhoneDataLayerSync.publishLocalState(applicationContext)
+            syncMonitorGeneration += 1
+            syncMonitorActive = true
+            syncMonitorHandler.removeCallbacks(watchConnectionPoller)
+            syncMonitorHandler.post(watchConnectionPoller)
+        }
+    }
+
+    override fun onPause() {
+        syncMonitorActive = false
+        syncMonitorGeneration += 1
+        syncMonitorHandler.removeCallbacks(watchConnectionPoller)
+        super.onPause()
+    }
+
+    private fun controlActiveWorkout(command: String, localAction: String) {
+        val active = store.getActiveWorkout()
+        val watchSessionId = active?.wearWorkoutId
+        if (!watchSessionId.isNullOrBlank()) {
+            PhoneDataLayerSync.sendWorkoutCommand(applicationContext, watchSessionId, command)
+        } else {
+            sendServiceAction(localAction)
+        }
     }
 
     private fun performIoTask(
@@ -185,6 +244,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        syncMonitorActive = false
+        syncMonitorGeneration += 1
+        syncMonitorHandler.removeCallbacks(watchConnectionPoller)
         ioExecutor.shutdown()
         super.onDestroy()
     }

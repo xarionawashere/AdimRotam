@@ -7,9 +7,13 @@ import java.util.UUID
 object SyncPaths {
     const val STEP_SAMPLE_PREFIX = "/adimrotam/step-samples/"
     const val DAILY_GOAL_PREFIX = "/adimrotam/settings/daily-goal/"
+    const val WORKOUT_PREFIX = "/adimrotam/workouts/"
+    const val WORKOUT_METRICS_PREFIX = "/adimrotam/workout-metrics/"
+    const val WORKOUT_COMMAND = "/adimrotam/workout-command"
     const val WATCH_STATUS = "/adimrotam/watch-status"
     const val PING = "/adimrotam/ping"
     const val PONG = "/adimrotam/pong"
+    const val ACK = "/adimrotam/ack"
 }
 
 object SyncDataKeys {
@@ -18,11 +22,25 @@ object SyncDataKeys {
     const val START_TIME = "start_time"
     const val END_TIME = "end_time"
     const val STEP_COUNT = "step_count"
+    const val DURATION_SECONDS = "duration_seconds"
+    const val DISTANCE_METERS = "distance_meters"
+    const val CALORIES = "calories"
+    const val STATUS = "status"
     const val UPDATED_AT = "updated_at"
     const val WATCH_ON_BODY = "watch_on_body"
     const val WATCH_ON_BODY_KNOWN = "watch_on_body_known"
     const val DAILY_GOAL = "daily_goal"
     const val UPDATED_BY = "updated_by"
+    const val AUTO_WALK_ENABLED = "auto_walk_enabled"
+    const val VOICE_COACH_ENABLED = "voice_coach_enabled"
+    const val PROFILE_AGE = "profile_age"
+    const val PAUSED = "paused"
+    const val SESSION_ID = "session_id"
+    const val COMMAND = "command"
+    const val COMMAND_ID = "command_id"
+    const val SYNC_ID = "sync_id"
+    const val ORIGIN_NODE_ID = "origin_node_id"
+    const val TRANSFER_REVISION = "transfer_revision"
     const val WATCH_STATUS_PUBLISHED_AT = "watch_status_published_at"
     const val WATCH_BATTERY_PERCENT = "watch_battery_percent"
     const val WATCH_IS_CHARGING = "watch_is_charging"
@@ -72,9 +90,18 @@ data class SyncEnvelope(
 data class SharedSettings(
     val dailyGoal: Int,
     val updatedAtMillis: Long,
-    val updatedBy: DeviceSource
+    val updatedBy: DeviceSource,
+    val autoWalkEnabled: Boolean = false,
+    val voiceCoachEnabled: Boolean = false,
+    val profileAge: Int = 0
 ) {
-    fun isValid(): Boolean = dailyGoal in 1_000..100_000 && updatedAtMillis > 0L
+    fun isValid(): Boolean =
+        dailyGoal in 1_000..100_000 && profileAge in 0..110 && updatedAtMillis > 0L
+
+    /** Deterministic last-writer-wins comparison; timestamp 0 represents legacy data with no edit time. */
+    fun isNewerThan(current: SharedSettings): Boolean =
+        updatedAtMillis > current.updatedAtMillis ||
+            (updatedAtMillis == current.updatedAtMillis && updatedBy.wireValue > current.updatedBy.wireValue)
 }
 
 /** Cross-device workout identity is a UUID; SQLite row IDs are device-local only. */
@@ -88,13 +115,16 @@ data class SharedWorkoutRecord(
     val steps: Int,
     val calories: Int,
     val status: String,
-    val updatedAtMillis: Long
+    val updatedAtMillis: Long,
+    val paused: Boolean = false
 ) {
     fun isValid(): Boolean =
         id.isNotBlank() && startedAtMillis > 0L &&
-            (endedAtMillis == null || endedAtMillis >= startedAtMillis) &&
+            (endedAtMillis == null && status == "IN_PROGRESS" ||
+                endedAtMillis != null && endedAtMillis >= startedAtMillis) &&
             durationSeconds >= 0L && distanceMeters.isFinite() && distanceMeters >= 0.0 &&
             steps >= 0 && calories >= 0 &&
             status in setOf("IN_PROGRESS", "COMPLETED", "CANCELLED") &&
+            (status == "IN_PROGRESS" || !paused) &&
             updatedAtMillis > 0L
 }
