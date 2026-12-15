@@ -307,7 +307,7 @@ internal object WearDataLayerSync {
 
     private fun publishGoalNow(context: Context, settings: SharedSettings) {
         if (!settings.isValid()) return
-        val rev = if (settings.updatedAtMillis > 0L) settings.updatedAtMillis else nextRevision()
+        val rev = if (settings.updatedAtMillis > 0L) settings.updatedAtMillis else 1L
         val request = PutDataMapRequest.create(SyncPaths.DAILY_GOAL).apply {
             dataMap.putString(SyncDataKeys.ID, "goal:${settings.updatedBy.wireValue}:$rev")
             dataMap.putString(SyncDataKeys.SOURCE, settings.updatedBy.wireValue)
