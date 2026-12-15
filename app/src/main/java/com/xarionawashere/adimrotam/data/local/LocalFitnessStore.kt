@@ -328,7 +328,8 @@ internal class LocalFitnessStore(context: Context) :
     /** Applies all shared preferences from one revision without echoing it. */
     fun getDailyGoalSnapshot(): DailyGoalSnapshot {
         val local = getLocalSettings()
-        return DailyGoalSnapshot(local.dailyGoal, local.updatedAtMillis, local.updatedBy)
+        // Revision 1 is the deterministic baseline for a never-edited local goal.
+        return DailyGoalSnapshot(local.dailyGoal, maxOf(1L, local.updatedAtMillis), local.updatedBy)
     }
 
     fun applySyncedDailyGoal(settings: DailyGoalSnapshot): Boolean {
