@@ -141,7 +141,9 @@ internal object PhoneDataLayerSync {
         try {
             publishGoalNow(app, store.getDailyGoalSettings())
             val active = store.getActiveWorkout()
-            if (active != null) {
+            // Watch-owned mirror rows are not phone-owned sessions: never echo them as a new
+            // phone session during app start/reconnect. The watch republishes its authoritative snapshot.
+            if (active != null && active.wearWorkoutId.isNullOrBlank()) {
                 val record = active.toSharedWorkoutRecord()
                 if (record.isValid()) queueWalkState(app, recordPayload(record, DeviceSource.PHONE))
             }
