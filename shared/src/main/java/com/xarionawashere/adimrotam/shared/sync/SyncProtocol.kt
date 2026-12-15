@@ -1,7 +1,6 @@
 package com.xarionawashere.adimrotam.shared.sync
 
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
-import java.util.UUID
 
 /** Stable Wear Data Layer paths and keys shared by the phone and watch modules. */
 /** Small shared contract. Each state path stores only the latest snapshot. */
@@ -44,17 +43,10 @@ object SyncDataKeys {
     const val WATCH_ON_BODY = "watch_on_body"
     const val WATCH_ON_BODY_KNOWN = "watch_on_body_known"
     const val DAILY_GOAL = "daily_goal"
-    const val UPDATED_BY = "updated_by"
-    const val AUTO_WALK_ENABLED = "auto_walk_enabled"
-    const val VOICE_COACH_ENABLED = "voice_coach_enabled"
-    const val PROFILE_AGE = "profile_age"
     const val PAUSED = "paused"
     const val SESSION_ID = "session_id"
     const val COMMAND = "command"
     const val COMMAND_ID = "command_id"
-    const val SYNC_ID = "sync_id"
-    const val ORIGIN_NODE_ID = "origin_node_id"
-    const val TRANSFER_REVISION = "transfer_revision"
     const val WATCH_STATUS_PUBLISHED_AT = "watch_status_published_at"
     const val WATCH_BATTERY_PERCENT = "watch_battery_percent"
     const val WATCH_IS_CHARGING = "watch_is_charging"
@@ -66,38 +58,6 @@ object SyncDataKeys {
     const val WATCH_DAILY_GOAL = "watch_daily_goal"
     const val WATCH_LAST_SAMPLE_AT = "watch_last_sample_at"
     const val WATCH_HEALTH_STATUS = "watch_health_status"
-}
-
-/** Transport-neutral message types; later stages map durable records to DataClient and commands to MessageClient. */
-enum class SyncMessageType(val wireValue: String) {
-    STEP_SAMPLES("step_samples"),
-    WORKOUT_RECORDS("workout_records"),
-    SETTINGS("settings"),
-    START_WORKOUT("start_workout"),
-    PAUSE_WORKOUT("pause_workout"),
-    RESUME_WORKOUT("resume_workout"),
-    FINISH_WORKOUT("finish_workout"),
-    ACKNOWLEDGEMENT("acknowledgement");
-
-    companion object {
-        fun fromWireValue(value: String?): SyncMessageType? =
-            entries.firstOrNull { it.wireValue == value }
-    }
-}
-
-data class SyncEnvelope(
-    val protocolVersion: Int = CURRENT_PROTOCOL_VERSION,
-    val messageId: String = UUID.randomUUID().toString(),
-    val type: SyncMessageType,
-    val source: DeviceSource,
-    val createdAtMillis: Long,
-    val payloadJson: String
-) {
-    fun isValid(): Boolean =
-        protocolVersion in 1..CURRENT_PROTOCOL_VERSION &&
-            messageId.isNotBlank() && createdAtMillis > 0L && payloadJson.isNotBlank()
-
-    companion object { const val CURRENT_PROTOCOL_VERSION = 1 }
 }
 
 /** LWW settings conflict contract: the newest updatedAtMillis wins. */
