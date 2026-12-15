@@ -207,9 +207,14 @@ internal class WearLocalStore(context: Context) :
         )
     }
 
-    /** Latest-value summary merge: keep the larger device total so reconnects cannot double-count. */
+    /** Step samples from both devices are merged locally; the daily snapshot is a reconnect fallback. */
     fun getStepsForDay(dayKey: String): Int =
-        StepSummaryPolicy.mergedCount(getLocalWatchStepsForDay(dayKey), getSetting(REMOTE_PHONE_STEPS_PREFIX + dayKey)?.toIntOrNull())
+        StepSummaryPolicy.mergedCount(getStoredStepsForDay(dayKey), getSetting(REMOTE_PHONE_STEPS_PREFIX + dayKey)?.toIntOrNull())
+
+    private fun getStoredStepsForDay(dayKey: String): Int =
+        readableDatabase.rawQuery(
+            "SELECT steps FROM daily_steps WHERE day_key = ? LIMIT 1", arrayOf(dayKey)
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0 }
 
     fun applyPhoneStepSummary(dayKey: String, steps: Int, revision: Long): Boolean {
         if (runCatching { LocalDate.parse(dayKey) }.isFailure || steps < 0 || revision <= 0L) return false
@@ -227,9 +232,7 @@ internal class WearLocalStore(context: Context) :
 
     /** The watch's own count excludes any phone summary received over Data Layer. */
     fun getLocalWatchStepsForDay(dayKey: String): Int {
-        val storedTotal = readableDatabase.rawQuery(
-            "SELECT steps FROM daily_steps WHERE day_key = ? LIMIT 1", arrayOf(dayKey)
-        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0).coerceAtLeast(0) else 0 }
+        val storedTotal = getStoredStepsForDay(dayKey)
         val date = runCatching { LocalDate.parse(dayKey) }.getOrNull() ?: return storedTotal
         val zone = ZoneId.systemDefault()
         val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
