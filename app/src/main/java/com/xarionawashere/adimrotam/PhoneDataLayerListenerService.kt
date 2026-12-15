@@ -182,6 +182,7 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
     }
 
     /** Apply watch-originated control commands only to phone-owned sessions, never a watch-owned one. */
+    @Synchronized
     private fun handleWatchCommand(command: JSONObject) {
         if (DeviceSource.fromWireValue(command.optString(SyncDataKeys.SOURCE)) != DeviceSource.WATCH) return
         val id = command.optString(SyncDataKeys.COMMAND_ID, command.optString(SyncDataKeys.ID))
