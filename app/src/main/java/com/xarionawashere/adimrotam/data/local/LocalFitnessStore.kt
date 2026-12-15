@@ -11,6 +11,7 @@ import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.SharedSettings
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
+import com.xarionawashere.adimrotam.shared.sync.StepSummaryPolicy
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToInt
@@ -197,7 +198,7 @@ internal class LocalFitnessStore(context: Context) :
         val peerWatch = preferences.getInt(KEY_REMOTE_WATCH_STEPS_PREFIX + dayKey, -1)
             .takeIf { it >= 0 } ?: return local
         // Daily totals are latest-value snapshots, not deltas: max prevents replay/overlap double-counting.
-        return maxOf(local, peerWatch)
+        return StepSummaryPolicy.mergedCount(local, peerWatch)
     }
 
     /** Local phone-owned daily total, used when publishing the phone's own step snapshot. */
@@ -220,10 +221,7 @@ internal class LocalFitnessStore(context: Context) :
         if (runCatching { LocalDate.parse(dayKey) }.isFailure || steps < 0 || revision <= 0L) return false
         val revisionKey = KEY_REMOTE_WATCH_REVISION_PREFIX + dayKey
         val previousRevision = preferences.getLong(revisionKey, 0L)
-        if (revision < previousRevision) return false
-        if (revision == previousRevision &&
-            preferences.getInt(KEY_REMOTE_WATCH_STEPS_PREFIX + dayKey, -1) == steps
-        ) return false
+        if (!StepSummaryPolicy.shouldApply(revision, previousRevision, steps)) return false
         preferences.edit()
             .putInt(KEY_REMOTE_WATCH_STEPS_PREFIX + dayKey, steps)
             .putLong(revisionKey, revision)
