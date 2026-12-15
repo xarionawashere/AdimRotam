@@ -285,7 +285,7 @@ internal class LocalFitnessStore(context: Context) :
         StepWidgetProvider.refreshAll(appContext)
     }
 
-    /** Returns all cross-device preferences under one last-writer-wins revision. */
+    /** Returns the local settings; only the daily-goal projection is shared with Wear. */
     override fun getLocalSettings(): LocalSettings {
         val currentGoal = getDailyGoal()
         val storedUpdatedAt = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, -1L)
@@ -864,7 +864,6 @@ internal class LocalFitnessStore(context: Context) :
             .remove(KEY_AUTO_WINDOW_START)
             .remove(KEY_AUTO_WINDOW_STEPS)
             .apply()
-        publishChangedSharedSettings()
     }
 
     override fun isVoiceCoachEnabled(): Boolean = preferences.getBoolean(KEY_VOICE_COACH, false)
