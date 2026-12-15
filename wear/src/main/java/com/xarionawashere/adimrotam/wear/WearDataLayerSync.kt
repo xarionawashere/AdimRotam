@@ -3,6 +3,7 @@ package com.xarionawashere.adimrotam.wear
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
@@ -264,7 +265,7 @@ internal object WearDataLayerSync {
             return result
         }
         val accepted = runCatching {
-            app.startService(Intent(app, WearWorkoutTrackingService::class.java).setAction(action))
+            ContextCompat.startForegroundService(app, Intent(app, WearWorkoutTrackingService::class.java).setAction(action))
             true
         }.getOrDefault(false)
         val message = if (accepted) "Komut uygulamaya iletildi." else "Saat yürüyüş servisi başlatılamadı."
