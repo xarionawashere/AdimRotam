@@ -69,7 +69,7 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
 import kotlinx.coroutines.delay
@@ -214,7 +214,7 @@ class MainActivity : ComponentActivity() {
                         store.setDailyGoal((dailyGoal + change).coerceIn(
                             WearLocalStore.MIN_DAILY_GOAL, WearLocalStore.MAX_DAILY_GOAL
                         ))
-                        WearDataLayerSync.publishSettings(this, store.getSharedSettings())
+                        WearDataLayerSync.publishDailyGoal(this, store.getDailyGoalSnapshot())
                         WearDeviceStatusReporter.publish(this, store)
                         refreshFromStore()
                     },
@@ -382,19 +382,16 @@ class MainActivity : ComponentActivity() {
         val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE))
         if (source != DeviceSource.PHONE) return
 
-        val local = store.getSharedSettings()
-        val incoming = SharedSettings(
+        val local = store.getDailyGoalSnapshot()
+        val incoming = DailyGoalSnapshot(
             dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
             updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
-            updatedBy = source,
-            autoWalkEnabled = local.autoWalkEnabled,
-            voiceCoachEnabled = local.voiceCoachEnabled,
-            profileAge = local.profileAge
+            updatedBy = source
         )
         if (!incoming.isValid()) return
 
-        val changed = store.applySharedSettings(incoming)
-        val current = store.getSharedSettings()
+        val changed = store.applyDailyGoalSnapshot(incoming)
+        val current = store.getDailyGoalSnapshot()
         if (changed) {
             getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
                 .putLong("last_remote_sync", System.currentTimeMillis()).apply()
@@ -404,7 +401,7 @@ class MainActivity : ComponentActivity() {
         } else if (current.isValid() && current.updatedBy == DeviceSource.WATCH &&
             current.isNewerThan(incoming)
         ) {
-            WearDataLayerSync.publishSettings(applicationContext, current)
+            WearDataLayerSync.publishDailyGoal(applicationContext, current)
         }
     }
 
