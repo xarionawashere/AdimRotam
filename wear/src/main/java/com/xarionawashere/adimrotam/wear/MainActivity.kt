@@ -64,13 +64,8 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
-import com.google.android.gms.wearable.DataClient
-import com.google.android.gms.wearable.DataEvent
-import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.DataMapItem
-import com.google.android.gms.wearable.MessageClient
-import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
@@ -91,9 +86,7 @@ private val WearAmber = Color(0xFFF2BD4B)
 private val WearRed = Color(0xFFFF6878)
 private val WearMuted = Color(0xFF91A3B9)
 
-class MainActivity : ComponentActivity(),
-    DataClient.OnDataChangedListener,
-    MessageClient.OnMessageReceivedListener {
+class MainActivity : ComponentActivity() {
     private lateinit var store: WearLocalStore
     private lateinit var walkStore: WearWorkoutSessionStore
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -114,6 +107,7 @@ class MainActivity : ComponentActivity(),
     private var phoneNodeName by mutableStateOf<String?>(null)
     private var batteryPercent by mutableIntStateOf(-1)
     private var lastRemoteSyncMillis by mutableLongStateOf(0L)
+    private var pendingWalkStart = false
 
     private val ambientObserver by lazy {
         AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
@@ -139,6 +133,30 @@ class MainActivity : ComponentActivity(),
             }
             WearDeviceStatusReporter.publish(this, store)
         }
+
+    private val locationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            // A walk still works without GPS; permission enables the offline exploration map.
+            if (pendingWalkStart) {
+                pendingWalkStart = false
+                startWalkSession()
+            }
+        }
+
+    private fun startWalkSession() {
+        walkStore.start(todayWatchSteps)
+        runCatching {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, WearWorkoutTrackingService::class.java)
+                    .setAction(WearWorkoutTrackingService.ACTION_START)
+            )
+        }.onFailure { error ->
+            Log.e(TAG, "Could not start Health Services walking session.", error)
+            walkStore.cancelActiveSession()
+        }
+        refreshFromStore()
+    }
 
     private val connectionTicker = object : Runnable {
         override fun run() {
@@ -201,15 +219,44 @@ class MainActivity : ComponentActivity(),
                         refreshFromStore()
                     },
                     onStartWalk = {
-                        walkStore.start(todayWatchSteps)
-                        refreshFromStore()
+                        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            pendingWalkStart = true
+                            locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        } else {
+                            startWalkSession()
+                        }
                     },
                     onTogglePause = {
-                        walkStore.togglePause(todayWatchSteps)
+                        val action = if (walkSession.paused) {
+                            WearWorkoutTrackingService.ACTION_RESUME
+                        } else {
+                            WearWorkoutTrackingService.ACTION_PAUSE
+                        }
+                        runCatching {
+                            ContextCompat.startForegroundService(
+                                this,
+                                Intent(this, WearWorkoutTrackingService::class.java).setAction(action)
+                            )
+                        }.onFailure { error ->
+                            Log.e(TAG, "Could not change Health Services walking state.", error)
+                        }
                         refreshFromStore()
                     },
                     onFinishWalk = {
-                        walkStore.finish(todayWatchSteps)
+                        // Let the service drain the final Health Services update and persist the
+                        // completed record before marking the session finished in the UI store.
+                        runCatching {
+                            ContextCompat.startForegroundService(
+                                this,
+                                Intent(this, WearWorkoutTrackingService::class.java)
+                                    .setAction(WearWorkoutTrackingService.ACTION_FINISH)
+                            )
+                        }.onFailure { error ->
+                            Log.e(TAG, "Could not finish Health Services walking session.", error)
+                            walkStore.finish(todayWatchSteps)
+                        }
                         refreshFromStore()
                     },
                     onTick = {
@@ -219,6 +266,9 @@ class MainActivity : ComponentActivity(),
                         refreshPhoneConnection()
                         refreshBattery()
                         refreshRemoteSyncTime()
+                    },
+                    onOpenWorld = {
+                        startActivity(Intent(this, OpenWorldActivity::class.java))
                     }
                 )
             }
@@ -241,8 +291,14 @@ class MainActivity : ComponentActivity(),
         if (!::store.isInitialized) return
         activityResumed = true
 
-        Wearable.getDataClient(this).addListener(this)
-        Wearable.getMessageClient(this).addListener(this)
+        // Re-register on each foreground entry: passive monitoring can be lost after permission
+        // changes, Health Services restarts, or a process/device lifecycle transition.
+        if (checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            WearStepRegistration.register(applicationContext)
+        }
+
         mainHandler.removeCallbacks(connectionTicker)
         refreshFromStore()
         refreshBattery()
@@ -257,8 +313,6 @@ class MainActivity : ComponentActivity(),
     override fun onPause() {
         activityResumed = false
         mainHandler.removeCallbacks(connectionTicker)
-        Wearable.getDataClient(this).removeListener(this)
-        Wearable.getMessageClient(this).removeListener(this)
         super.onPause()
     }
 
@@ -267,40 +321,6 @@ class MainActivity : ComponentActivity(),
         runCatching { unregisterReceiver(stepsReceiver) }
         if (::store.isInitialized) store.close()
         super.onDestroy()
-    }
-
-    override fun onDataChanged(events: DataEventBuffer) {
-        try {
-            events.forEach { event ->
-                if (event.type != DataEvent.TYPE_CHANGED) return@forEach
-                val item = event.dataItem ?: return@forEach
-                val path = item.uri?.path ?: return@forEach
-                if (path.startsWith(SyncPaths.DAILY_GOAL_PREFIX)) {
-                    applyPhoneSettings(DataMapItem.fromDataItem(item).dataMap, "live")
-                } else {
-                    refreshFromStore()
-                    refreshRemoteSyncTime()
-                }
-            }
-        } catch (error: Exception) {
-            android.util.Log.e("AdimRotamWearLink", "Could not process Data Layer update.", error)
-        } finally {
-            events.release()
-        }
-    }
-
-    override fun onMessageReceived(event: MessageEvent) {
-        when (event.path) {
-            SyncPaths.PONG -> {
-                getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
-                    .putLong("last_remote_sync", System.currentTimeMillis()).apply()
-                refreshRemoteSyncTime()
-            }
-            SyncPaths.PING -> {
-                refreshFromStore()
-                refreshRemoteSyncTime()
-            }
-        }
     }
 
     private fun replayCurrentPhoneSettings() {
@@ -452,7 +472,8 @@ private fun WearAppScreen(
     onTogglePause: () -> Unit,
     onFinishWalk: () -> Unit,
     onTick: () -> Unit,
-    onRefreshConnection: () -> Unit
+    onRefreshConnection: () -> Unit,
+    onOpenWorld: () -> Unit
 ) {
     var selectedPage by remember { mutableIntStateOf(0) }
     val latestPage by rememberUpdatedState(selectedPage)
@@ -516,7 +537,8 @@ private fun WearAppScreen(
                         onFinish = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onFinishWalk()
-                        }
+                        },
+                        onOpenWorld = onOpenWorld
                     )
                     2 -> TodaySummaryPage(
                         steps = steps,
@@ -652,7 +674,8 @@ private fun WalkPage(
     ambient: Boolean,
     onStart: () -> Unit,
     onPause: () -> Unit,
-    onFinish: () -> Unit
+    onFinish: () -> Unit,
+    onOpenWorld: () -> Unit
 ) {
     val workoutSteps = if (walk.active) (watchRawSteps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
     val seconds = if (walk.active) elapsedSeconds else walk.lastDurationSeconds
@@ -704,8 +727,13 @@ private fun WalkPage(
                 Text("■  Yürüyüşü bitir", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text("Mesafe ve tempo adım uzunluğundan tahmin edilir.", fontSize = 9.sp, color = WearMuted, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        if (!ambient) {
+            Button(onClick = onOpenWorld, modifier = Modifier.fillMaxWidth().height(44.dp)) {
+                Text("Açık Dünya haritasını aç", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Text("Gerçek harita · canlı GPS · yürüyüş rotası", fontSize = 9.sp, color = WearMuted, textAlign = TextAlign.Center)
     }
 }
 

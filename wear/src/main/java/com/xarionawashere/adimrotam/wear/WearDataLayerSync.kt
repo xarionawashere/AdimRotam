@@ -25,7 +25,6 @@ internal object WearDataLayerSync {
     private const val TAG = "AdimRotamSync"
     private const val TASK_TIMEOUT_SECONDS = 12L
     private const val OUTBOX_BATCH_SIZE = 8
-    private const val FORCED_REPLAY_COOLDOWN_MILLIS = 60_000L
     private const val NORMAL_RETRY_MILLIS = 30_000L
     private object WearSyncCommandPolicy {
         val retryDelaysMillis = longArrayOf(1_000L, 5_000L, 15_000L, 30_000L)
@@ -39,9 +38,7 @@ internal object WearDataLayerSync {
         Thread(task, "AdimRotam-WearSync").apply { isDaemon = true }
     }.apply { removeOnCancelPolicy = true }
 
-    private val initialReplayRequested = AtomicBoolean(false)
     private val drainScheduled = AtomicBoolean(false)
-    private var lastForcedReplayAtMillis = 0L
     @Volatile private var cachedLocalNodeId: String? = null
 
     fun publishStepSample(context: Context, sample: StepSampleWindow) {
@@ -98,34 +95,42 @@ internal object WearDataLayerSync {
         }
     }
 
+    /**
+     * Garajım-inspired reconnect replay: every explicit resume/reconnect re-enqueues retained
+     * local truth. SQLite uniqueness and phone-side idempotency make replay safe; a time-based
+     * cooldown must never suppress recovery after a missed transfer or process restart.
+     */
     fun publishLocalState(context: Context, force: Boolean = false) {
-        if (force) {
-            synchronized(this) {
-                val now = System.currentTimeMillis()
-                if (now - lastForcedReplayAtMillis < FORCED_REPLAY_COOLDOWN_MILLIS) {
-                    withStore(context, "drain existing watch outbox") { _, _ -> }
-                    return
-                }
-                lastForcedReplayAtMillis = now
+        withStore(context, if (force) "forced reconnect replay" else "local state replay") { app, store ->
+            if (force) {
+                store.resetPendingSyncAttempts()
+                Log.i(TAG, "DL_REPLAY_RESET_BACKOFF pending=" + store.pendingSyncCount())
             }
-            initialReplayRequested.set(true)
-        } else if (!initialReplayRequested.compareAndSet(false, true)) {
-            withStore(context, "drain existing watch outbox") { _, _ -> }
-            return
-        }
-
-        withStore(context, "requeue retained watch state") { _, store ->
             val since = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)
-            store.getStepSamples(DeviceSource.WATCH, since).forEach { sample ->
-                store.enqueueSyncItem(sample.id, KIND_STEP, sample.toPayload().toString())
+            val samples = store.getStepSamples(DeviceSource.WATCH, since)
+            val workouts = store.getWorkoutRecords()
+            var queuedSamples = 0
+            var queuedWorkouts = 0
+            samples.forEach { sample ->
+                if (store.enqueueSyncItem(sample.id, KIND_STEP, sample.toPayload().toString())) {
+                    queuedSamples++
+                }
             }
-            store.getWorkoutRecords().forEach { record ->
-                store.enqueueSyncItem(record.syncId(), KIND_WORKOUT, record.toPayload().toString())
+            workouts.forEach { record ->
+                if (store.enqueueSyncItem(record.syncId(), KIND_WORKOUT, record.toPayload().toString())) {
+                    queuedWorkouts++
+                }
             }
             val settings = store.getSharedSettings()
-            if (settings.isValid() && settings.updatedBy == DeviceSource.WATCH) {
+            val queuedGoal = settings.isValid() && settings.updatedBy == DeviceSource.WATCH &&
                 store.enqueueSyncItem(settings.syncId(), KIND_GOAL, settings.toPayload().toString())
-            }
+            Log.i(
+                TAG,
+                "DL_REPLAY force=$force samples=${samples.size} newlyQueuedSamples=$queuedSamples " +
+                    "workouts=${workouts.size} newlyQueuedWorkouts=$queuedWorkouts goalQueued=$queuedGoal " +
+                    "pending=${store.pendingSyncCount()}"
+            )
+            WearDeviceStatusReporter.publish(app, store)
         }
     }
 
@@ -313,6 +318,10 @@ internal object WearDataLayerSync {
 
     private fun putPendingItem(context: Context, item: PendingSyncItem) {
         val payload = JSONObject(item.payloadJson)
+        // Match Garajım's Data Layer pattern: enqueue a durable DataItem even when the peer
+        // is temporarily offline. SQLite keeps the record until the phone's durable ACK arrives;
+        // a local DataClient success is never mistaken for remote application.
+        Log.i(TAG, "DL_DATAITEM_ENQUEUE kind=${item.kind} syncId=${item.id} attempt=${item.attemptCount + 1}")
         val localNodeId = resolveLocalNodeId(context)
         val request = when (item.kind) {
             KIND_STEP -> {
