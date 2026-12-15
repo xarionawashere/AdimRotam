@@ -12,6 +12,7 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
+import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
 import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
@@ -37,6 +38,18 @@ internal class WearDataLayerListenerService : WearableListenerService() {
         val path = item.uri.path ?: return
         val data = DataMapItem.fromDataItem(item).dataMap
         when {
+            path.startsWith(SyncPaths.STEP_SAMPLE_ACK_PREFIX) -> {
+                if (DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) == DeviceSource.PHONE) {
+                    val id = data.getString(SyncDataKeys.ID).orEmpty()
+                    if (id.isNotBlank()) {
+                        WearDataLayerSync.handleStepSampleAck(
+                            applicationContext, id, data.getBoolean("accepted", false),
+                            data.getString("message").orEmpty(), item.uri
+                        )
+                    }
+                }
+            }
+            path.startsWith(SyncPaths.STEP_SAMPLE_PREFIX) -> handlePhoneStepSample(data)
             path.startsWith(SyncPaths.ACK + "/") -> {
                 val id = data.getString(SyncDataKeys.COMMAND_ID)
                     ?: data.getString(SyncDataKeys.ID).orEmpty()
@@ -88,6 +101,50 @@ internal class WearDataLayerListenerService : WearableListenerService() {
                 WearDataLayerSync.publishDailyGoal(applicationContext, local)
             }
         } finally { store.close() }
+    }
+
+    private fun handlePhoneStepSample(data: DataMap) {
+        if (DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) != DeviceSource.PHONE) return
+        val id = data.getString(SyncDataKeys.ID).orEmpty()
+        if (id.isBlank()) return
+        val sample = runCatching {
+            val known = data.getBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, false)
+            StepSampleWindow(
+                id = id,
+                deviceSource = DeviceSource.PHONE,
+                startTimeMillis = data.getLong(SyncDataKeys.START_TIME, -1L),
+                endTimeMillis = data.getLong(SyncDataKeys.END_TIME, -1L),
+                stepCount = data.getInt(SyncDataKeys.STEP_COUNT, -1),
+                watchOnBody = if (known) data.getBoolean(SyncDataKeys.WATCH_ON_BODY) else null,
+                updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT, data.getLong(SyncDataKeys.TS, System.currentTimeMillis()))
+            )
+        }.getOrNull()
+        if (sample == null || !sample.isValid() || sample.stepCount <= 0 ||
+            sample.endTimeMillis - sample.startTimeMillis > 24L * 60L * 60L * 1000L
+        ) {
+            WearDataLayerSync.sendStepSampleAck(applicationContext, id, false, "Adım aralığı geçersiz.")
+            return
+        }
+        val store = WearLocalStore(applicationContext)
+        try {
+            val inserted = store.addStepSample(sample)
+            val accepted = inserted || store.hasStepSample(sample.id)
+            if (!accepted) {
+                WearDataLayerSync.sendStepSampleAck(applicationContext, id, false, "Adım aralığı yerel kayda eklenemedi.")
+                return
+            }
+            if (inserted) {
+                Log.i(TAG, "PHONE_STEP_SAMPLE_APPLIED id=" + sample.id + " steps=" + sample.stepCount)
+                broadcastRefresh()
+            } else {
+                Log.i(TAG, "PHONE_STEP_SAMPLE_DUPLICATE id=" + sample.id)
+            }
+            recordPhoneSync()
+            WearDeviceStatusReporter.publish(applicationContext, store)
+            WearDataLayerSync.sendStepSampleAck(applicationContext, id, true, "Adım aralığı kalıcı kayda alındı.")
+        } finally {
+            store.close()
+        }
     }
 
     private fun handlePhoneStepSummary(data: DataMap) {
