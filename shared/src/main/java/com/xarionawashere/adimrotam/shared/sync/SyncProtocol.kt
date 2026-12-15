@@ -7,6 +7,8 @@ import com.xarionawashere.adimrotam.shared.model.DeviceSource
 object SyncPaths {
     const val WALK_STATE = "/adimrotam/walk_state"
     const val DAILY_GOAL = "/adimrotam/daily_goal"
+    const val STEP_SAMPLE_PREFIX = "/adimrotam/step_sample/"
+    const val STEP_SAMPLE_ACK_PREFIX = "/adimrotam/step_ack/"
     const val STEP_SUMMARY_PREFIX = "/adimrotam/step_summary/"
     const val STEP_SUMMARY_PHONE = "/adimrotam/step_summary/phone"
     const val STEP_SUMMARY_WATCH = "/adimrotam/step_summary/watch"
