@@ -48,7 +48,14 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
             path == SyncPaths.STEP_SUMMARY_WATCH -> handleWatchStepSummary(data)
             path == SyncPaths.WALK_STATE -> handleWatchWalkState(data)
             path == SyncPaths.DAILY_GOAL -> handleWatchGoal(data)
-            path == SyncPaths.COMMAND || path.startsWith(SyncPaths.COMMAND_PREFIX) -> handleWatchCommand(data)
+            path == SyncPaths.COMMAND || path.startsWith(SyncPaths.COMMAND_PREFIX) -> {
+                handleWatchCommand(data)
+                // Durable command DataItems are consumed after the result is cached and ACK dispatch begins.
+                if (path.startsWith(SyncPaths.COMMAND_PREFIX)) {
+                    Wearable.getDataClient(applicationContext).deleteDataItems(item.uri)
+                        .addOnFailureListener { Log.w(TAG, "Could not consume command DataItem.", it) }
+                }
+            }
             path == SyncPaths.LINK_WATCH -> {
                 if (DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) == DeviceSource.WATCH) {
                     PhoneWatchStatusRepository.recordSyncSuccess(applicationContext)
