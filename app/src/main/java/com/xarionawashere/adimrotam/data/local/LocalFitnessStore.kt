@@ -205,7 +205,7 @@ internal class LocalFitnessStore(context: Context) :
         val phoneSamples = allSamples.filter { it.deviceSource == DeviceSource.PHONE }
         val phoneMerged = StepSampleMerger.totalForRange(phoneSamples, start, end)
         val legacyBaseline = (storedTotal - allMerged).coerceAtLeast(0)
-        return (legacyBaseline + phoneMerged).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        return (legacyBaseline + phoneMerged).coerceIn(0, Int.MAX_VALUE)
     }
 
     /** Apply one day-scoped remote watch summary if it has a newer revision. */
