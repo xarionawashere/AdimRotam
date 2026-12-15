@@ -6,7 +6,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.model.LocalSettings
+import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
 import com.xarionawashere.adimrotam.shared.sync.StepSummaryPolicy
@@ -264,84 +265,69 @@ internal class WearLocalStore(context: Context) :
     fun getDailyGoal(): Int =
         getSetting(KEY_DAILY_GOAL)?.toIntOrNull()?.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL) ?: DEFAULT_DAILY_GOAL
 
-    fun getSharedSettings(): SharedSettings {
-        val goal = getSetting(KEY_DAILY_GOAL)?.toIntOrNull()
-            ?.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL) ?: DEFAULT_DAILY_GOAL
-        val revision = readableDatabase.query(
-            "settings", arrayOf("updated_at", "updated_by"),
-            "key = ?", arrayOf(KEY_DAILY_GOAL), null, null, null, "1"
-        ).use { cursor ->
-            if (cursor.moveToFirst()) cursor.getLong(0) to
-                (DeviceSource.fromWireValue(cursor.getString(1)) ?: DeviceSource.WATCH)
-            else 0L to DeviceSource.WATCH
-        }
-        return SharedSettings(
+    /** Device-local settings. Only the daily-goal snapshot crosses Data Layer. */
+    fun getLocalSettings(): LocalSettings {
+        val goal = getDailyGoal()
+        val revision = getSettingUpdatedAt(KEY_DAILY_GOAL)
+        val source = getSettingSource(KEY_DAILY_GOAL)
+        return LocalSettings(
             dailyGoal = goal,
-            updatedAtMillis = revision.first,
-            updatedBy = revision.second,
+            updatedAtMillis = revision,
+            updatedBy = source,
             autoWalkEnabled = getSetting(KEY_AUTO_WALK_ENABLED)?.toBooleanStrictOrNull() ?: false,
             voiceCoachEnabled = getSetting(KEY_VOICE_COACH_ENABLED)?.toBooleanStrictOrNull() ?: false,
             profileAge = getSetting(KEY_PROFILE_AGE)?.toIntOrNull()?.coerceIn(0, 110) ?: 0
         )
     }
 
-    fun setDailyGoal(goal: Int) = updateSharedSettings { current ->
-        current.copy(dailyGoal = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
+    fun getDailyGoalSnapshot(): DailyGoalSnapshot =
+        DailyGoalSnapshot(getDailyGoal(), getSettingUpdatedAt(KEY_DAILY_GOAL), getSettingSource(KEY_DAILY_GOAL))
+
+    fun setDailyGoal(goal: Int) {
+        val normalized = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
+        if (normalized == getDailyGoal()) return
+        val revision = maxOf(System.currentTimeMillis(), getSettingUpdatedAt(KEY_DAILY_GOAL) + 1L)
+        putSetting(writableDatabase, KEY_DAILY_GOAL, normalized.toString(), revision, DeviceSource.WATCH)
     }
 
-    fun setAutoWalkEnabled(enabled: Boolean) = updateSharedSettings { current ->
-        current.copy(autoWalkEnabled = enabled)
+    fun setAutoWalkEnabled(enabled: Boolean) {
+        if ((getSetting(KEY_AUTO_WALK_ENABLED)?.toBooleanStrictOrNull() ?: false) == enabled) return
+        putSetting(writableDatabase, KEY_AUTO_WALK_ENABLED, enabled.toString(),
+            System.currentTimeMillis(), DeviceSource.WATCH)
     }
 
-    fun setVoiceCoachEnabled(enabled: Boolean) = updateSharedSettings { current ->
-        current.copy(voiceCoachEnabled = enabled)
+    fun setVoiceCoachEnabled(enabled: Boolean) {
+        if ((getSetting(KEY_VOICE_COACH_ENABLED)?.toBooleanStrictOrNull() ?: false) == enabled) return
+        putSetting(writableDatabase, KEY_VOICE_COACH_ENABLED, enabled.toString(),
+            System.currentTimeMillis(), DeviceSource.WATCH)
     }
 
-    fun setProfileAge(age: Int) = updateSharedSettings { current ->
-        current.copy(profileAge = age.coerceIn(0, 100))
+    fun setProfileAge(age: Int) {
+        val normalized = age.coerceIn(0, 100)
+        if ((getSetting(KEY_PROFILE_AGE)?.toIntOrNull() ?: 0) == normalized) return
+        putSetting(writableDatabase, KEY_PROFILE_AGE, normalized.toString(),
+            System.currentTimeMillis(), DeviceSource.WATCH)
     }
 
-    private fun updateSharedSettings(transform: (SharedSettings) -> SharedSettings) {
-        val current = getSharedSettings()
-        val desired = transform(current)
-        if (desired.dailyGoal == current.dailyGoal &&
-            desired.autoWalkEnabled == current.autoWalkEnabled &&
-            desired.voiceCoachEnabled == current.voiceCoachEnabled &&
-            desired.profileAge == current.profileAge
-        ) return
-        saveSharedSettings(
-            desired.copy(
-                updatedAtMillis = maxOf(System.currentTimeMillis(), current.updatedAtMillis + 1L),
-                updatedBy = DeviceSource.WATCH
-            )
-        )
-    }
-
-    /** Applies remote settings as one revision, without creating a sync loop. */
-    fun applySharedSettings(settings: SharedSettings): Boolean {
-        if (!settings.isValid()) return false
-        val local = getSharedSettings()
-        if (!settings.isNewerThan(local)) return false
-        saveSharedSettings(settings)
+    /** Apply only the goal field; local voice/auto-walk/profile preferences are not overwritten. */
+    fun applyDailyGoalSnapshot(snapshot: DailyGoalSnapshot): Boolean {
+        if (!snapshot.isValid()) return false
+        val local = getDailyGoalSnapshot()
+        if (!snapshot.isNewerThan(local)) return false
+        putSetting(writableDatabase, KEY_DAILY_GOAL,
+            snapshot.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL).toString(),
+            snapshot.updatedAtMillis, snapshot.updatedBy)
         return true
     }
 
-    private fun saveSharedSettings(settings: SharedSettings) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            putSetting(db, KEY_DAILY_GOAL,
-                settings.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL).toString(),
-                settings.updatedAtMillis, settings.updatedBy)
-            putSetting(db, KEY_AUTO_WALK_ENABLED, settings.autoWalkEnabled.toString(),
-                settings.updatedAtMillis, settings.updatedBy)
-            putSetting(db, KEY_VOICE_COACH_ENABLED, settings.voiceCoachEnabled.toString(),
-                settings.updatedAtMillis, settings.updatedBy)
-            putSetting(db, KEY_PROFILE_AGE, settings.profileAge.coerceIn(0, 110).toString(),
-                settings.updatedAtMillis, settings.updatedBy)
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
-    }
+    private fun getSettingSource(key: String): DeviceSource =
+        readableDatabase.query(
+            "settings", arrayOf("updated_by"), "key = ?", arrayOf(key),
+            null, null, null, "1"
+        ).use { cursor ->
+            if (cursor.moveToFirst()) DeviceSource.fromWireValue(cursor.getString(0)) ?: DeviceSource.WATCH
+            else DeviceSource.WATCH
+        }
 
     fun getStepSamples(source: DeviceSource, sinceMillis: Long): List<StepSampleWindow> {
         val result = mutableListOf<StepSampleWindow>()
