@@ -33,6 +33,9 @@ internal object WearDataLayerSync {
     private const val PREFS = "adimrotam_sync_pending"
     private const val PENDING_PREFIX = "pending_command_"
     private const val LAST_COMMAND_PREFIX = "processed_command_"
+    private const val PREFS_STEP_OUTBOX = "adimrotam_step_sync_outbox"
+    private const val PENDING_STEP_PREFIX = "pending_step_sample_"
+    private const val ACKED_STEP_PREFIX = "acked_step_sample_"
     private const val TIMEOUT_SECONDS = 8L
     private val executor: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { task ->
@@ -44,13 +47,22 @@ internal object WearDataLayerSync {
     @Volatile private var pendingWalkState: JSONObject? = null
     @Volatile private var walkDrainScheduled = false
     private val retryDelays = longArrayOf(1_000L, 3_000L, 10_000L)
+    private val stepSampleRetryDelays = longArrayOf(1_000L, 3_000L, 10_000L)
 
-    fun publishStepSample(context: Context, @Suppress("UNUSED_PARAMETER") sample: StepSampleWindow) {
-        if (!stepSummaryQueued.compareAndSet(false, true)) return
-        executor.schedule({
-            stepSummaryQueued.set(false)
-            publishStepSummaryNow(context.applicationContext)
-        }, 80L, TimeUnit.MILLISECONDS)
+    fun publishStepSample(context: Context, sample: StepSampleWindow) {
+        if (!sample.isValid() || sample.stepCount <= 0 || sample.deviceSource != DeviceSource.WATCH) return
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS_STEP_OUTBOX, Context.MODE_PRIVATE)
+        if (!prefs.contains(ACKED_STEP_PREFIX + sample.id)) {
+            prefs.edit().putString(PENDING_STEP_PREFIX + sample.id, stepSamplePayload(sample).toString()).apply()
+            transmitStepSample(app, sample.id, 0)
+        }
+        if (stepSummaryQueued.compareAndSet(false, true)) {
+            executor.schedule({
+                stepSummaryQueued.set(false)
+                publishStepSummaryNow(app)
+            }, 80L, TimeUnit.MILLISECONDS)
+        }
     }
 
     fun publishDailyGoal(context: Context, settings: DailyGoalSnapshot) {
@@ -70,11 +82,13 @@ internal object WearDataLayerSync {
 
     fun publishLocalState(context: Context, force: Boolean = false) {
         val app = context.applicationContext
+        republishPendingStepSamples(app)
         executor.execute {
             runCatching {
                 publishStepSummaryNow(app)
                 val store = WearLocalStore(app)
                 try {
+                    seedRecentLocalStepSamples(app, store)
                     publishGoalNow(app, store.getDailyGoalSnapshot())
                     val walkStore = WearWorkoutSessionStore(app)
                     val session = walkStore.read()
@@ -292,6 +306,145 @@ internal object WearDataLayerSync {
     ) {
         prefs.edit().putString(LAST_COMMAND_PREFIX + commandId,
             JSONObject().put("accepted", accepted).put("message", message).toString()).apply()
+    }
+
+    private fun stepSamplePayload(sample: StepSampleWindow): JSONObject {
+        val payload = JSONObject()
+            .put(SyncDataKeys.ID, sample.id)
+            .put(SyncDataKeys.SOURCE, sample.deviceSource.wireValue)
+            .put(SyncDataKeys.START_TIME, sample.startTimeMillis)
+            .put(SyncDataKeys.END_TIME, sample.endTimeMillis)
+            .put(SyncDataKeys.STEP_COUNT, sample.stepCount)
+            .put(SyncDataKeys.WATCH_ON_BODY_KNOWN, sample.watchOnBody != null)
+            .put(SyncDataKeys.UPDATED_AT, sample.updatedAtMillis)
+        sample.watchOnBody?.let { payload.put(SyncDataKeys.WATCH_ON_BODY, it) }
+        return payload
+    }
+
+    private fun stepSampleRequest(payload: JSONObject) =
+        PutDataMapRequest.create(SyncPaths.STEP_SAMPLE_PREFIX + Uri.encode(payload.getString(SyncDataKeys.ID))).apply {
+            val known = payload.optBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, false)
+            dataMap.putString(SyncDataKeys.ID, payload.getString(SyncDataKeys.ID))
+            dataMap.putString(SyncDataKeys.SOURCE, payload.getString(SyncDataKeys.SOURCE))
+            dataMap.putLong(SyncDataKeys.START_TIME, payload.getLong(SyncDataKeys.START_TIME))
+            dataMap.putLong(SyncDataKeys.END_TIME, payload.getLong(SyncDataKeys.END_TIME))
+            dataMap.putInt(SyncDataKeys.STEP_COUNT, payload.getInt(SyncDataKeys.STEP_COUNT))
+            dataMap.putBoolean(SyncDataKeys.WATCH_ON_BODY_KNOWN, known)
+            if (known) dataMap.putBoolean(SyncDataKeys.WATCH_ON_BODY, payload.optBoolean(SyncDataKeys.WATCH_ON_BODY))
+            dataMap.putLong(SyncDataKeys.UPDATED_AT, payload.optLong(SyncDataKeys.UPDATED_AT, System.currentTimeMillis()))
+            dataMap.putLong(SyncDataKeys.TS, payload.optLong(SyncDataKeys.UPDATED_AT, System.currentTimeMillis()))
+        }.asPutDataRequest().setUrgent()
+
+    /** Retransmit the same sample ID until the peer ACKs durable SQLite storage. */
+    private fun transmitStepSample(context: Context, sampleId: String, attempt: Int) {
+        executor.execute {
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences(PREFS_STEP_OUTBOX, Context.MODE_PRIVATE)
+            val raw = prefs.getString(PENDING_STEP_PREFIX + sampleId, null) ?: return@execute
+            val payload = runCatching { JSONObject(raw) }.getOrNull() ?: return@execute
+            val sent = runCatching {
+                Tasks.await(Wearable.getDataClient(app).putDataItem(stepSampleRequest(payload)),
+                    TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }
+            if (sent.isFailure) {
+                Log.w(TAG, "STEP_SAMPLE_SEND_FAILED id=" + sampleId + " attempt=" + (attempt + 1), sent.exceptionOrNull())
+            } else {
+                Log.i(TAG, "STEP_SAMPLE_PUBLISHED id=" + sampleId + " source=watch attempt=" + (attempt + 1))
+            }
+            if (attempt < stepSampleRetryDelays.size) {
+                executor.schedule({ transmitStepSample(app, sampleId, attempt + 1) },
+                    stepSampleRetryDelays[attempt.coerceAtMost(stepSampleRetryDelays.lastIndex)], TimeUnit.MILLISECONDS)
+            } else if (prefs.contains(PENDING_STEP_PREFIX + sampleId)) {
+                Log.w(TAG, "STEP_SAMPLE_ACK_TIMEOUT id=" + sampleId + "; retained for reconnect")
+            }
+        }
+    }
+
+    private fun republishPendingStepSamples(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_STEP_OUTBOX, Context.MODE_PRIVATE)
+        prefs.all.keys.filter { it.startsWith(PENDING_STEP_PREFIX) }.forEach { key ->
+            transmitStepSample(context.applicationContext, key.removePrefix(PENDING_STEP_PREFIX), 0)
+        }
+    }
+
+    private fun seedRecentLocalStepSamples(context: Context, store: WearLocalStore) {
+        val prefs = context.getSharedPreferences(PREFS_STEP_OUTBOX, Context.MODE_PRIVATE)
+        val since = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L
+        store.getStepSamples(DeviceSource.WATCH, since).forEach { sample ->
+            if (!prefs.contains(PENDING_STEP_PREFIX + sample.id) && !prefs.contains(ACKED_STEP_PREFIX + sample.id)) {
+                publishStepSample(context.applicationContext, sample)
+            }
+        }
+    }
+
+    fun sendStepSampleAck(context: Context, sampleId: String, accepted: Boolean, message: String) {
+        if (sampleId.isBlank()) return
+        publishStepSampleAck(context.applicationContext, sampleId, accepted, message, 0)
+    }
+
+    private fun publishStepSampleAck(context: Context, sampleId: String, accepted: Boolean, message: String, attempt: Int) {
+        executor.execute {
+            val app = context.applicationContext
+            val now = nextRevision()
+            val request = PutDataMapRequest.create(SyncPaths.STEP_SAMPLE_ACK_PREFIX + Uri.encode(sampleId)).apply {
+                dataMap.putString(SyncDataKeys.ID, sampleId)
+                dataMap.putString(SyncDataKeys.SOURCE, DeviceSource.WATCH.wireValue)
+                dataMap.putBoolean("accepted", accepted)
+                dataMap.putString("message", message)
+                dataMap.putLong(SyncDataKeys.TS, now)
+                dataMap.putLong(SyncDataKeys.REVISION, now)
+            }.asPutDataRequest().setUrgent()
+            val result = runCatching {
+                Tasks.await(Wearable.getDataClient(app).putDataItem(request), TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }
+            if (result.isFailure && attempt < stepSampleRetryDelays.size) {
+                Log.w(TAG, "STEP_SAMPLE_ACK_SEND_FAILED id=" + sampleId + " attempt=" + (attempt + 1), result.exceptionOrNull())
+                executor.schedule({ publishStepSampleAck(app, sampleId, accepted, message, attempt + 1) },
+                    stepSampleRetryDelays[attempt.coerceAtMost(stepSampleRetryDelays.lastIndex)], TimeUnit.MILLISECONDS)
+            }
+        }
+    }
+
+    fun handleStepSampleAck(context: Context, sampleId: String, accepted: Boolean, message: String, ackUri: Uri? = null) {
+        if (sampleId.isBlank()) return
+        val app = context.applicationContext
+        val now = System.currentTimeMillis()
+        val prefs = app.getSharedPreferences(PREFS_STEP_OUTBOX, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+            .remove(PENDING_STEP_PREFIX + sampleId)
+            .putString(ACKED_STEP_PREFIX + sampleId, now.toString())
+        val cutoff = now - 14L * 24L * 60L * 60L * 1000L
+        prefs.all.forEach { entry ->
+            val acknowledgedAt = if (entry.key.startsWith(ACKED_STEP_PREFIX)) (entry.value as? String)?.toLongOrNull() else null
+            if (acknowledgedAt != null && acknowledgedAt < cutoff) editor.remove(entry.key)
+        }
+        editor.apply()
+        deleteStepSampleDataItem(app, sampleId)
+        if (ackUri != null) {
+            Wearable.getDataClient(app).deleteDataItems(ackUri)
+                .addOnFailureListener { Log.w(TAG, "Could not consume step ACK item " + sampleId, it) }
+        }
+        val nowPrefs = app.getSharedPreferences("adimrotam_watch_status_local", Context.MODE_PRIVATE)
+        nowPrefs.edit().putLong("last_remote_sync", now).apply()
+        if (accepted) {
+            Log.i(TAG, "STEP_SAMPLE_ACK id=" + sampleId + " accepted=true")
+        } else {
+            Log.w(TAG, "STEP_SAMPLE_ACK id=" + sampleId + " accepted=false message=" + message)
+        }
+    }
+
+    private fun deleteStepSampleDataItem(context: Context, sampleId: String) {
+        val targetPath = SyncPaths.STEP_SAMPLE_PREFIX + Uri.encode(sampleId)
+        Wearable.getDataClient(context).getDataItems()
+            .addOnSuccessListener { items ->
+                val uris = try { items.filter { it.uri.path == targetPath }.map { it.uri } }
+                    finally { items.release() }
+                uris.forEach { uri ->
+                    Wearable.getDataClient(context).deleteDataItems(uri)
+                        .addOnFailureListener { Log.w(TAG, "Could not consume step sample " + sampleId, it) }
+                }
+            }
+            .addOnFailureListener { Log.w(TAG, "Could not locate acknowledged step sample " + sampleId, it) }
     }
 
     private fun publishStepSummaryNow(context: Context) {
