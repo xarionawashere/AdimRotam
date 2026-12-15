@@ -60,20 +60,16 @@ object SyncDataKeys {
     const val WATCH_HEALTH_STATUS = "watch_health_status"
 }
 
-/** LWW settings conflict contract: the newest updatedAtMillis wins. */
-data class SharedSettings(
+/** Single-field daily-goal record exchanged by phone and Wear using LWW revisions. */
+data class DailyGoalSnapshot(
     val dailyGoal: Int,
     val updatedAtMillis: Long,
-    val updatedBy: DeviceSource,
-    val autoWalkEnabled: Boolean = false,
-    val voiceCoachEnabled: Boolean = false,
-    val profileAge: Int = 0
+    val updatedBy: DeviceSource
 ) {
-    fun isValid(): Boolean =
-        dailyGoal in 1_000..100_000 && profileAge in 0..110 && updatedAtMillis > 0L
+    fun isValid(): Boolean = dailyGoal in 1_000..100_000 && updatedAtMillis > 0L
 
-    /** Deterministic last-writer-wins comparison; timestamp 0 represents legacy data with no edit time. */
-    fun isNewerThan(current: SharedSettings): Boolean =
+    /** Equal timestamps are resolved deterministically by the wire source name. */
+    fun isNewerThan(current: DailyGoalSnapshot): Boolean =
         updatedAtMillis > current.updatedAtMillis ||
             (updatedAtMillis == current.updatedAtMillis && updatedBy.wireValue > current.updatedBy.wireValue)
 }
