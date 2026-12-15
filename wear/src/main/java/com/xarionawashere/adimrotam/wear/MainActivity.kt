@@ -107,7 +107,6 @@ class MainActivity : ComponentActivity() {
     private var phoneNodeName by mutableStateOf<String?>(null)
     private var batteryPercent by mutableIntStateOf(-1)
     private var lastRemoteSyncMillis by mutableLongStateOf(0L)
-    private var openWorldRouteJson by mutableStateOf("[]")
     private var pendingWalkStart = false
 
     private val ambientObserver by lazy {
@@ -205,7 +204,6 @@ class MainActivity : ComponentActivity() {
                     phoneName = phoneNodeName,
                     batteryPercent = batteryPercent,
                     lastRemoteSyncMillis = lastRemoteSyncMillis,
-                    routePointsJson = openWorldRouteJson,
                     walk = walkSession,
                     elapsedSeconds = elapsedSeconds,
                     activeSecondsToday = activeSecondsToday,
@@ -268,6 +266,9 @@ class MainActivity : ComponentActivity() {
                         refreshPhoneConnection()
                         refreshBattery()
                         refreshRemoteSyncTime()
+                    },
+                    onOpenWorld = {
+                        startActivity(Intent(this, OpenWorldActivity::class.java))
                     }
                 )
             }
@@ -400,7 +401,6 @@ class MainActivity : ComponentActivity() {
         walkSession = walkStore.read()
         elapsedSeconds = walkStore.elapsedSeconds()
         activeSecondsToday = walkStore.activeSecondsToday()
-        openWorldRouteJson = OpenWorldRouteStore.routeJson(this)
     }
 
     private fun refreshBattery() {
@@ -463,7 +463,6 @@ private fun WearAppScreen(
     phoneName: String?,
     batteryPercent: Int,
     lastRemoteSyncMillis: Long,
-    routePointsJson: String,
     walk: WatchWalkSession,
     elapsedSeconds: Long,
     activeSecondsToday: Long,
@@ -473,7 +472,8 @@ private fun WearAppScreen(
     onTogglePause: () -> Unit,
     onFinishWalk: () -> Unit,
     onTick: () -> Unit,
-    onRefreshConnection: () -> Unit
+    onRefreshConnection: () -> Unit,
+    onOpenWorld: () -> Unit
 ) {
     var selectedPage by remember { mutableIntStateOf(0) }
     val latestPage by rememberUpdatedState(selectedPage)
@@ -523,7 +523,6 @@ private fun WearAppScreen(
                     )
                     1 -> WalkPage(
                         watchRawSteps = watchRawSteps,
-                        routePointsJson = routePointsJson,
                         walk = walk,
                         elapsedSeconds = elapsedSeconds,
                         ambient = ambient,
@@ -538,7 +537,8 @@ private fun WearAppScreen(
                         onFinish = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onFinishWalk()
-                        }
+                        },
+                        onOpenWorld = onOpenWorld
                     )
                     2 -> TodaySummaryPage(
                         steps = steps,
@@ -669,13 +669,13 @@ private fun StepHomePage(
 @Composable
 private fun WalkPage(
     watchRawSteps: Int,
-    routePointsJson: String,
     walk: WatchWalkSession,
     elapsedSeconds: Long,
     ambient: Boolean,
     onStart: () -> Unit,
     onPause: () -> Unit,
-    onFinish: () -> Unit
+    onFinish: () -> Unit,
+    onOpenWorld: () -> Unit
 ) {
     val workoutSteps = if (walk.active) (watchRawSteps - walk.startSteps).coerceAtLeast(0) else walk.lastSteps
     val seconds = if (walk.active) elapsedSeconds else walk.lastDurationSeconds
@@ -728,14 +728,12 @@ private fun WalkPage(
             }
         }
         Spacer(Modifier.height(8.dp))
-        OpenWorldMiniMap(
-            routePointsJson = routePointsJson,
-            active = walk.active,
-            paused = walk.paused,
-            modifier = Modifier.fillMaxWidth().height(100.dp)
-        )
-        Spacer(Modifier.height(4.dp))
-        Text("Keşif rotası cihazda saklanır; harita çevrimdışı çizilir.", fontSize = 9.sp, color = WearMuted, textAlign = TextAlign.Center)
+        if (!ambient) {
+            Button(onClick = onOpenWorld, modifier = Modifier.fillMaxWidth().height(44.dp)) {
+                Text("Açık Dünya haritasını aç", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Text("Gerçek harita · canlı GPS · yürüyüş rotası", fontSize = 9.sp, color = WearMuted, textAlign = TextAlign.Center)
     }
 }
 
