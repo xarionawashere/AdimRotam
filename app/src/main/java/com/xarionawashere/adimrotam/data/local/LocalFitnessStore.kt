@@ -305,7 +305,7 @@ internal class LocalFitnessStore(context: Context) :
                 profileAge = getProfileAge()
             )
         }
-        return SharedSettings(
+        return LocalSettings(
             dailyGoal = currentGoal,
             updatedAtMillis = storedUpdatedAt,
             updatedBy = source,
@@ -1050,7 +1050,7 @@ internal class LocalFitnessStore(context: Context) :
             .apply()
 
         // A restored phone goal is a new local edit and must be reconciled with the watch.
-        PhoneDataLayerSync.publishSettings(appContext, getDailyGoalSettings())
+        PhoneDataLayerSync.publishDailyGoal(appContext, getDailyGoalSnapshot())
     }
 
     private fun validateBackupRowSemantics(table: String, row: JSONObject, rowIndex: Int) {
