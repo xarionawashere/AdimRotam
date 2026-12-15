@@ -329,8 +329,25 @@ class OpenWorldActivity : ComponentActivity() {
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
             .filter { provider -> runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false) }
         providers.forEach { provider ->
-            runCatching {
-                manager.requestLocationUpdates(provider, LOCATION_INTERVAL_MILLIS, LOCATION_MIN_DISTANCE_METERS, locationListener, Looper.getMainLooper())
+            // GPS_PROVIDER requires fine permission; NETWORK_PROVIDER accepts coarse or fine.
+            if (provider == LocationManager.GPS_PROVIDER &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+                    PackageManager.PERMISSION_GRANTED
+            ) return@forEach
+            if (provider == LocationManager.NETWORK_PROVIDER &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+                    PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) !=
+                    PackageManager.PERMISSION_GRANTED
+            ) return@forEach
+
+            try {
+                manager.requestLocationUpdates(
+                    provider, LOCATION_INTERVAL_MILLIS, LOCATION_MIN_DISTANCE_METERS,
+                    locationListener, Looper.getMainLooper()
+                )
+            } catch (error: SecurityException) {
+                statusText.text = "Konum izni gerekli"
             }
         }
         locationUpdatesStarted = true
