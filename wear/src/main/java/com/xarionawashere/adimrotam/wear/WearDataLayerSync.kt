@@ -10,7 +10,7 @@ import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.SyncDataKeys
 import com.xarionawashere.adimrotam.shared.sync.SyncPaths
@@ -53,7 +53,7 @@ internal object WearDataLayerSync {
         }, 80L, TimeUnit.MILLISECONDS)
     }
 
-    fun publishSettings(context: Context, settings: SharedSettings) {
+    fun publishDailyGoal(context: Context, settings: DailyGoalSnapshot) {
         if (!settings.isValid()) return
         executor.execute { publishGoalNow(context.applicationContext, settings) }
     }
@@ -75,7 +75,7 @@ internal object WearDataLayerSync {
                 publishStepSummaryNow(app)
                 val store = WearLocalStore(app)
                 try {
-                    publishGoalNow(app, store.getSharedSettings())
+                    publishGoalNow(app, store.getDailyGoalSnapshot())
                     val walkStore = WearWorkoutSessionStore(app)
                     val session = walkStore.read()
                     val activeRecord = if (session.active) {
@@ -316,7 +316,7 @@ internal object WearDataLayerSync {
         } finally { store.close() }
     }
 
-    private fun publishGoalNow(context: Context, settings: SharedSettings) {
+    private fun publishGoalNow(context: Context, settings: DailyGoalSnapshot) {
         if (!settings.isValid()) return
         val rev = if (settings.updatedAtMillis > 0L) settings.updatedAtMillis else 1L
         val request = PutDataMapRequest.create(SyncPaths.DAILY_GOAL).apply {
