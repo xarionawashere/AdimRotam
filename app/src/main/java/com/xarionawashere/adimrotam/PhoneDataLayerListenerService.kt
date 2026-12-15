@@ -75,8 +75,7 @@ internal class PhoneDataLayerListenerService : WearableListenerService() {
     }
 
     private fun handleWatchGoal(data: DataMap) {
-        if (DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)
-                ?: data.getString(SyncDataKeys.UPDATED_BY)) != DeviceSource.WATCH
+        if (DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE)) != DeviceSource.WATCH
         ) return
         val store = LocalFitnessStore(applicationContext)
         try {
