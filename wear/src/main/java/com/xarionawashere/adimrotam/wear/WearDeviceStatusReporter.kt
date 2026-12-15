@@ -49,7 +49,6 @@ internal object WearDeviceStatusReporter {
             val request = PutDataMapRequest.create(SyncPaths.WATCH_STATUS).apply {
                 dataMap.putString(SyncDataKeys.ID, "watch-status")
                 dataMap.putString(SyncDataKeys.SOURCE, DeviceSource.WATCH.wireValue)
-                dataMap.putBoolean(SyncDataKeys.CONNECTED, true)
                 dataMap.putLong(SyncDataKeys.TS, now)
                 dataMap.putLong(SyncDataKeys.REVISION, now)
                 dataMap.putLong(SyncDataKeys.WATCH_STATUS_PUBLISHED_AT, now)
