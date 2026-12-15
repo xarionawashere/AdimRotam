@@ -316,7 +316,6 @@ internal object WearDataLayerSync {
             dataMap.putString(SyncDataKeys.SOURCE, settings.updatedBy.wireValue)
             dataMap.putInt(SyncDataKeys.DAILY_GOAL, settings.dailyGoal)
             dataMap.putLong(SyncDataKeys.UPDATED_AT, rev)
-            dataMap.putString(SyncDataKeys.UPDATED_BY, settings.updatedBy.wireValue)
             dataMap.putLong(SyncDataKeys.TS, rev)
             dataMap.putLong(SyncDataKeys.REVISION, rev)
         }.asPutDataRequest().setUrgent()
