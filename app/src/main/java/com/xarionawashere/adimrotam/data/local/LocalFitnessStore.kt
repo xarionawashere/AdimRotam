@@ -8,7 +8,8 @@ import com.xarionawashere.adimrotam.PhoneDataLayerSync
 import com.xarionawashere.adimrotam.StepWidgetProvider
 import com.xarionawashere.adimrotam.shared.model.DeviceSource
 import com.xarionawashere.adimrotam.shared.model.StepSampleWindow
-import com.xarionawashere.adimrotam.shared.sync.SharedSettings
+import com.xarionawashere.adimrotam.shared.model.LocalSettings
+import com.xarionawashere.adimrotam.shared.sync.DailyGoalSnapshot
 import com.xarionawashere.adimrotam.shared.sync.SharedWorkoutRecord
 import com.xarionawashere.adimrotam.shared.sync.StepSampleMerger
 import com.xarionawashere.adimrotam.shared.sync.StepSummaryPolicy
@@ -279,13 +280,13 @@ internal class LocalFitnessStore(context: Context) :
         val normalized = goal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL)
         if (normalized == getDailyGoal()) return
         preferences.edit().putInt(KEY_DAILY_GOAL, normalized).apply()
-        publishChangedSharedSettings()
+        publishChangedDailyGoal()
         // A changed target affects the widget even when no new step event arrives.
         StepWidgetProvider.refreshAll(appContext)
     }
 
     /** Returns all cross-device preferences under one last-writer-wins revision. */
-    fun getDailyGoalSettings(): SharedSettings {
+    override fun getLocalSettings(): LocalSettings {
         val currentGoal = getDailyGoal()
         val storedUpdatedAt = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, -1L)
         val source = DeviceSource.fromWireValue(preferences.getString(KEY_DAILY_GOAL_UPDATED_BY, null))
@@ -295,7 +296,7 @@ internal class LocalFitnessStore(context: Context) :
             // actual edit received from the paired watch.
             preferences.edit().putLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
                 .putString(KEY_DAILY_GOAL_UPDATED_BY, source.wireValue).apply()
-            return SharedSettings(
+            return LocalSettings(
                 dailyGoal = currentGoal,
                 updatedAtMillis = 0L,
                 updatedBy = source,
@@ -314,34 +315,31 @@ internal class LocalFitnessStore(context: Context) :
         )
     }
 
-    override fun getSharedSettings(): SharedSettings = getDailyGoalSettings()
-
-    private fun publishChangedSharedSettings() {
+    private fun publishChangedDailyGoal() {
         val lastRevision = preferences.getLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
         val revision = maxOf(System.currentTimeMillis(), lastRevision + 1L)
         preferences.edit()
             .putLong(KEY_DAILY_GOAL_UPDATED_AT, revision)
             .putString(KEY_DAILY_GOAL_UPDATED_BY, DeviceSource.PHONE.wireValue)
             .apply()
-        PhoneDataLayerSync.publishSettings(appContext, getDailyGoalSettings())
+        PhoneDataLayerSync.publishDailyGoal(appContext, getDailyGoalSnapshot())
     }
 
     /** Applies all shared preferences from one revision without echoing it. */
-    fun applySyncedDailyGoal(settings: SharedSettings): Boolean {
+    fun getDailyGoalSnapshot(): DailyGoalSnapshot {
+        val local = getLocalSettings()
+        return DailyGoalSnapshot(local.dailyGoal, local.updatedAtMillis, local.updatedBy)
+    }
+
+    fun applySyncedDailyGoal(settings: DailyGoalSnapshot): Boolean {
         if (!settings.isValid()) return false
-        val local = getDailyGoalSettings()
+        val local = getDailyGoalSnapshot()
         if (!settings.isNewerThan(local)) return false
-        val editor = preferences.edit()
+        preferences.edit()
             .putInt(KEY_DAILY_GOAL, settings.dailyGoal.coerceIn(MIN_DAILY_GOAL, MAX_DAILY_GOAL))
             .putLong(KEY_DAILY_GOAL_UPDATED_AT, settings.updatedAtMillis)
             .putString(KEY_DAILY_GOAL_UPDATED_BY, settings.updatedBy.wireValue)
-            .putBoolean(KEY_AUTO_WALK, settings.autoWalkEnabled)
-            .putBoolean(KEY_VOICE_COACH, settings.voiceCoachEnabled)
-            .putInt(KEY_PROFILE_AGE, settings.profileAge.coerceIn(0, 110))
-        if (!settings.autoWalkEnabled) {
-            editor.remove(KEY_AUTO_WINDOW_START).remove(KEY_AUTO_WINDOW_STEPS)
-        }
-        editor.apply()
+            .apply()
         StepWidgetProvider.refreshAll(appContext)
         return true
     }
