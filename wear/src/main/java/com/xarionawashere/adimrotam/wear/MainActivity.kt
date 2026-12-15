@@ -107,6 +107,8 @@ class MainActivity : ComponentActivity() {
     private var phoneNodeName by mutableStateOf<String?>(null)
     private var batteryPercent by mutableIntStateOf(-1)
     private var lastRemoteSyncMillis by mutableLongStateOf(0L)
+    private var openWorldRouteJson by mutableStateOf("[]")
+    private var pendingWalkStart = false
 
     private val ambientObserver by lazy {
         AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
@@ -132,6 +134,30 @@ class MainActivity : ComponentActivity() {
             }
             WearDeviceStatusReporter.publish(this, store)
         }
+
+    private val locationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            // A walk still works without GPS; permission enables the offline exploration map.
+            if (pendingWalkStart) {
+                pendingWalkStart = false
+                startWalkSession()
+            }
+        }
+
+    private fun startWalkSession() {
+        walkStore.start(todayWatchSteps)
+        runCatching {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, WearWorkoutTrackingService::class.java)
+                    .setAction(WearWorkoutTrackingService.ACTION_START)
+            )
+        }.onFailure { error ->
+            Log.e(TAG, "Could not start Health Services walking session.", error)
+            walkStore.cancelActiveSession()
+        }
+        refreshFromStore()
+    }
 
     private val connectionTicker = object : Runnable {
         override fun run() {
@@ -179,6 +205,7 @@ class MainActivity : ComponentActivity() {
                     phoneName = phoneNodeName,
                     batteryPercent = batteryPercent,
                     lastRemoteSyncMillis = lastRemoteSyncMillis,
+                    routePointsJson = openWorldRouteJson,
                     walk = walkSession,
                     elapsedSeconds = elapsedSeconds,
                     activeSecondsToday = activeSecondsToday,
@@ -194,20 +221,14 @@ class MainActivity : ComponentActivity() {
                         refreshFromStore()
                     },
                     onStartWalk = {
-                        // Start the durable Health Services exercise, not only the UI session.
-                        // The service owns live metrics, step intervals and final workout delivery.
-                        walkStore.start(todayWatchSteps)
-                        runCatching {
-                            ContextCompat.startForegroundService(
-                                this,
-                                Intent(this, WearWorkoutTrackingService::class.java)
-                                    .setAction(WearWorkoutTrackingService.ACTION_START)
-                            )
-                        }.onFailure { error ->
-                            Log.e(TAG, "Could not start Health Services walking session.", error)
-                            walkStore.cancelActiveSession()
+                        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            pendingWalkStart = true
+                            locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        } else {
+                            startWalkSession()
                         }
-                        refreshFromStore()
                     },
                     onTogglePause = {
                         val action = if (walkSession.paused) {
@@ -379,6 +400,7 @@ class MainActivity : ComponentActivity() {
         walkSession = walkStore.read()
         elapsedSeconds = walkStore.elapsedSeconds()
         activeSecondsToday = walkStore.activeSecondsToday()
+        openWorldRouteJson = OpenWorldRouteStore.routeJson(this)
     }
 
     private fun refreshBattery() {
@@ -441,6 +463,7 @@ private fun WearAppScreen(
     phoneName: String?,
     batteryPercent: Int,
     lastRemoteSyncMillis: Long,
+    routePointsJson: String,
     walk: WatchWalkSession,
     elapsedSeconds: Long,
     activeSecondsToday: Long,
@@ -500,6 +523,7 @@ private fun WearAppScreen(
                     )
                     1 -> WalkPage(
                         watchRawSteps = watchRawSteps,
+                        routePointsJson = routePointsJson,
                         walk = walk,
                         elapsedSeconds = elapsedSeconds,
                         ambient = ambient,
@@ -645,6 +669,7 @@ private fun StepHomePage(
 @Composable
 private fun WalkPage(
     watchRawSteps: Int,
+    routePointsJson: String,
     walk: WatchWalkSession,
     elapsedSeconds: Long,
     ambient: Boolean,
@@ -702,8 +727,15 @@ private fun WalkPage(
                 Text("■  Yürüyüşü bitir", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
+        Spacer(Modifier.height(8.dp))
+        OpenWorldMiniMap(
+            routePointsJson = routePointsJson,
+            active = walk.active,
+            paused = walk.paused,
+            modifier = Modifier.fillMaxWidth().height(100.dp)
+        )
         Spacer(Modifier.height(4.dp))
-        Text("Mesafe ve tempo adım uzunluğundan tahmin edilir.", fontSize = 9.sp, color = WearMuted, textAlign = TextAlign.Center)
+        Text("Keşif rotası cihazda saklanır; harita çevrimdışı çizilir.", fontSize = 9.sp, color = WearMuted, textAlign = TextAlign.Center)
     }
 }
 

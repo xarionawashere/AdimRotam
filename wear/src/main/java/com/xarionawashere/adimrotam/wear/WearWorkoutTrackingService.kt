@@ -80,6 +80,7 @@ internal class WearWorkoutTrackingService : Service() {
                     ACTION_START -> startExercise()
                     ACTION_RESTORE -> restoreExercise()
                     ACTION_PAUSE -> {
+                        OpenWorldRouteStore.stop(applicationContext)
                         exerciseClient.setUpdateCallback(worker, updateCallback)
                         exerciseClient.pauseExerciseAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         worker.submit { }.get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -88,6 +89,7 @@ internal class WearWorkoutTrackingService : Service() {
                         broadcastRefresh()
                     }
                     ACTION_RESUME -> {
+                        OpenWorldRouteStore.start(applicationContext, reset = false)
                         exerciseClient.setUpdateCallback(worker, updateCallback)
                         exerciseClient.resumeExerciseAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                         worker.submit { }.get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -96,6 +98,7 @@ internal class WearWorkoutTrackingService : Service() {
                         broadcastRefresh()
                     }
                     ACTION_FINISH -> {
+                        OpenWorldRouteStore.stop(applicationContext)
                         exerciseClient.setUpdateCallback(worker, updateCallback)
                         finishExercise()
                     }
@@ -117,6 +120,7 @@ internal class WearWorkoutTrackingService : Service() {
     }
 
     private fun startExercise() {
+        OpenWorldRouteStore.start(applicationContext, reset = true)
         exerciseClient.setUpdateCallback(worker, updateCallback)
         val capabilities = exerciseClient.getCapabilitiesAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         check(ExerciseType.WALKING in capabilities.supportedExerciseTypes) {
@@ -141,10 +145,12 @@ internal class WearWorkoutTrackingService : Service() {
 
     private fun restoreExercise() {
         if (!workoutStore.read().active) {
+            OpenWorldRouteStore.stop(applicationContext)
             stopSelf()
             return
         }
         exerciseClient.getCurrentExerciseInfoAsync().get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        OpenWorldRouteStore.start(applicationContext, reset = false)
         // The current session belongs to this app if the query succeeds. Re-registering the
         // callback makes Health Services resume delivery after process recreation.
         exerciseClient.setUpdateCallback(worker, updateCallback)
@@ -225,6 +231,7 @@ internal class WearWorkoutTrackingService : Service() {
 
     @Synchronized
     private fun finishStoredWorkout() {
+        OpenWorldRouteStore.stop(applicationContext)
         val state = workoutStore.read()
         if (!state.active) return
         workoutStore.updateExerciseMetrics(latestSteps, latestDistance)
