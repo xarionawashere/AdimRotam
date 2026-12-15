@@ -877,7 +877,6 @@ internal class LocalFitnessStore(context: Context) :
         val normalized = age.coerceIn(0, 110)
         if (getProfileAge() == normalized) return
         preferences.edit().putInt(KEY_PROFILE_AGE, normalized).apply()
-        publishChangedSharedSettings()
     }
 
     /** Returns true once a conservative step-cadence threshold suggests a new walk. */
