@@ -379,7 +379,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyPhoneSettings(data: DataMap, origin: String) {
-        val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.UPDATED_BY))
+        val source = DeviceSource.fromWireValue(data.getString(SyncDataKeys.SOURCE))
         if (source != DeviceSource.PHONE) return
 
         val local = store.getSharedSettings()
@@ -387,12 +387,9 @@ class MainActivity : ComponentActivity() {
             dailyGoal = data.getInt(SyncDataKeys.DAILY_GOAL),
             updatedAtMillis = data.getLong(SyncDataKeys.UPDATED_AT),
             updatedBy = source,
-            autoWalkEnabled = if (data.containsKey(SyncDataKeys.AUTO_WALK_ENABLED))
-                data.getBoolean(SyncDataKeys.AUTO_WALK_ENABLED) else local.autoWalkEnabled,
-            voiceCoachEnabled = if (data.containsKey(SyncDataKeys.VOICE_COACH_ENABLED))
-                data.getBoolean(SyncDataKeys.VOICE_COACH_ENABLED) else local.voiceCoachEnabled,
-            profileAge = if (data.containsKey(SyncDataKeys.PROFILE_AGE))
-                data.getInt(SyncDataKeys.PROFILE_AGE) else local.profileAge
+            autoWalkEnabled = local.autoWalkEnabled,
+            voiceCoachEnabled = local.voiceCoachEnabled,
+            profileAge = local.profileAge
         )
         if (!incoming.isValid()) return
 
