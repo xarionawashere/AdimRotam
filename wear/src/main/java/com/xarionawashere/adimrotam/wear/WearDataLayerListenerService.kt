@@ -39,10 +39,13 @@ internal class WearDataLayerListenerService : WearableListenerService() {
             path.startsWith(SyncPaths.ACK + "/") -> {
                 val id = data.getString(SyncDataKeys.COMMAND_ID)
                     ?: data.getString(SyncDataKeys.ID).orEmpty()
-                if (id.isNotBlank()) WearDataLayerSync.handleCommandAck(
-                    applicationContext, id, data.getBoolean("accepted", true),
-                    data.getString("message").orEmpty(), item.uri
-                )
+                if (id.isNotBlank()) {
+                    WearDataLayerSync.handleCommandAck(
+                        applicationContext, id, data.getBoolean("accepted", true),
+                        data.getString("message").orEmpty(), item.uri
+                    )
+                    recordPhoneSync()
+                }
             }
             path == SyncPaths.DAILY_GOAL -> handlePhoneGoal(data)
             path == SyncPaths.STEP_SUMMARY_PHONE -> handlePhoneStepSummary(data)
@@ -151,9 +154,12 @@ internal class WearDataLayerListenerService : WearableListenerService() {
             SyncPaths.ACK -> {
                 runCatching { JSONObject(raw) }.getOrNull()?.let { ack ->
                     val id = ack.optString(SyncDataKeys.COMMAND_ID, ack.optString(SyncDataKeys.ID))
-                    if (id.isNotBlank()) WearDataLayerSync.handleCommandAck(
-                        applicationContext, id, ack.optBoolean("accepted", true), ack.optString("message")
-                    )
+                    if (id.isNotBlank()) {
+                        WearDataLayerSync.handleCommandAck(
+                            applicationContext, id, ack.optBoolean("accepted", true), ack.optString("message")
+                        )
+                        recordPhoneSync()
+                    }
                 }
             }
             SyncPaths.COMMAND -> runCatching { JSONObject(raw) }.onSuccess(::handlePhoneCommand)
@@ -183,8 +189,11 @@ internal class WearDataLayerListenerService : WearableListenerService() {
     }
 
     private fun recordPhoneSync() {
+        val now = System.currentTimeMillis()
         getSharedPreferences("adimrotam_sync_status", MODE_PRIVATE).edit()
-            .putLong("last_phone_sync", System.currentTimeMillis()).apply()
+            .putLong("last_phone_sync", now).apply()
+        getSharedPreferences("adimrotam_watch_status_local", MODE_PRIVATE).edit()
+            .putLong("last_remote_sync", now).apply()
     }
 
     private fun broadcastRefresh() {
