@@ -84,7 +84,7 @@ import com.xarionawashere.adimrotam.ui.theme.*
 import com.xarionawashere.adimrotam.ui.home.*
 import com.xarionawashere.adimrotam.ui.history.HistoryScreen
 import com.xarionawashere.adimrotam.ui.settings.SettingsScreen
-import com.xarionawashere.adimrotam.ui.route.RouteScreen
+import com.xarionawashere.adimrotam.ui.route.OpenWorldScreen
 import com.xarionawashere.adimrotam.ui.history.StepStatisticsSection
 import com.xarionawashere.adimrotam.ui.watch.PhoneWatchStatusScreen
 import com.xarionawashere.adimrotam.StepWidgetProvider
@@ -189,7 +189,7 @@ internal fun AdimRotamApp(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
                         icon = { Text("⌖", fontSize = 21.sp) },
-                        label = { Text("Rota") }
+                        label = { Text("Açık Dünya") }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 3,
@@ -206,6 +206,14 @@ internal fun AdimRotamApp(
                 }
             }
         ) { scaffoldPadding ->
+            if (selectedTab == 2) {
+                OpenWorldScreen(
+                    store = store,
+                    activeWorkout = activeWorkout,
+                    recentWorkouts = recentWorkouts,
+                    modifier = Modifier.fillMaxSize().padding(scaffoldPadding)
+                )
+            } else {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -254,16 +262,7 @@ internal fun AdimRotamApp(
                         onStartWalk = onStartWalk
                     )
 
-                    2 -> RouteScreen(
-                        store = store,
-                        sharedSettings = sharedSettings,
-                        workouts = recentWorkouts,
-                        activeWorkout = activeWorkout,
-                        onImportGpx = onImportGpx,
-                        onExportGpx = onExportGpx,
-                        onImportMap = onImportMap,
-                        onShareWorkout = onShareWorkout
-                    )
+                    2 -> Unit
 
                     3 -> SettingsScreen(
                         goal = goal,
@@ -294,6 +293,7 @@ internal fun AdimRotamApp(
                     letterSpacing = 1.1.sp
                 )
                 Spacer(Modifier.height(8.dp))
+            }
             }
         }
 
