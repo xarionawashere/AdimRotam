@@ -870,7 +870,6 @@ internal class LocalFitnessStore(context: Context) :
     override fun setVoiceCoachEnabled(enabled: Boolean) {
         if (isVoiceCoachEnabled() == enabled) return
         preferences.edit().putBoolean(KEY_VOICE_COACH, enabled).apply()
-        publishChangedSharedSettings()
     }
 
     override fun getProfileAge(): Int = preferences.getInt(KEY_PROFILE_AGE, 0).coerceIn(0, 110)
